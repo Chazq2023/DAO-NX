@@ -144,11 +144,16 @@ class DaoApp : public rex::ReXApp {
            "sa2_renut_msaa = 0\nswitch_profile_report = true\n"
            // A and B as the Switch names them (the Switch's A confirms, as the 360's A); X and Y stay by position.
            "input_p1_a = \"A\"\ninput_p1_b = \"B\"\ninput_p2_a = \"A\"\ninput_p2_b = \"B\"\n"
-           // Run 16 (the user, run 15: the 360p picture is too blurry): the scene at 540p handheld (render-scale code 4
-           // = 3/4 on deko3d; the one DAO shader that reads the code, the EDRAM reload, says 0.75 too) and 720p docked;
-           // the final pass (tonemap, HUD, menus) stays 720p (me2_renut_ui_height_*), its tonemap upscaled with FXAA +
-           // FSR 1 EASU.
+           // The user's targets (2026-12-28, optimisation phase): the scene at 540p handheld (render-scale code 4 = 3/4
+           // on deko3d; the one DAO shader that reads the code, the EDRAM reload, says 0.75 too) and 720p docked; the
+           // final pass (tonemap, HUD, menus) at 720p handheld and 1080p docked (me2_renut_ui_height_*), its tonemap
+           // upscaled with FXAA + FSR 1 EASU (me2_renut_ui_upscale 0; ME2's default 1 was bilinear: the "really blurry"
+           // 540p of run 16) and sharpened with FSR 1 RCAS (renut_fsr_sharpness, 0.2 stops = high).
            "sa2_render_height_handheld = 540\nsa2_render_height_docked = 720\n"
+           "me2_renut_ui_height_handheld = 720\nme2_renut_ui_height_docked = 1080\n"
+           "me2_renut_ui_upscale = 0\nrenut_fsr_sharpness = 0.2\n"
+           // DAO's gameplay tonemaps stay final-pass starters when a menu or a save draws after the final pass (run 18).
+           "dao_renut_ui_sticky_starters = \"AF92E47DE49CDD63,111D84A75A5C3A56\"\n"
            // DAO's data is 6.5 GB, over FAT32's 4 GB file limit, so the console's single-file pack builder always
            // gives up, after 90 s of listing the folder (run 1, 2026-12-28). A split pack built on the computer
            // (tools/build_asset_pack.py --split-mb) is still mounted when present: asset_pack stays on.
@@ -160,20 +165,10 @@ class DaoApp : public rex::ReXApp {
            // menu (run 9: 32 UI draws on the frame's first, the EDRAM reload's, vertex shader and no colour target)
            // came out black. Off: every delta compares the chunks the render thread reads (sa2-nx's way).
            "me2_renut_watch_chunks = false\n"
-           // Phase 6 diagnostics (runs 8-14, 2026-12-28). Run 13: character creation draws the character (depth and
-           // stencil, then colour, LEQUAL) before the EDRAM reload, yet it never shows, whatever the raster mode
-           // (dao_diag_raster_cycle). Run 14: one frame every 30 s traced ([trace]: targets, clears, resolves) with its
-           // draws in the same order ([drawlog] with targets, viewport, vertex inputs, first VS constants). CPU stack
-           // samples in rex_profile.log (run 11 found the occlusion-query freeze by them).
-           "banjo_renut_diag_draw_log_s = 45\ndao_diag_draw_log_trace = true\n"
-           "banjo_renut_diag_resolve_trace = true\nbanjo_renut_diag_resolve_trace_s = 30\n"
-           // switch_profile_stacks (CPU stack samples, run 11's freeze) off from run 16: each report took ~0.8 s of a
-           // CPU-bound console (run 15's rex_stderr.log).
-           // Run 15: the game's 2x targets drawn single-sample (less GPU time and memory). L+R+Minus toggles
-           // dao_diag_keep_resolve: the scene texture as the two tile resolves left it, for the rest of the frame. With
-           // it the meshes showed: the EDRAM reload lost them (its pixel position input, fixed in XenosRecomp for run 16).
-           "me2_renut_no_game_msaa = true\n"
-           "input_diag_cycle_shortcut = true\ndao_diag_keep_resolve = \"A17D5090:2\"\n";
+           // Phase 6's diagnostics (the per-frame draw log and resolve trace, the keep-resolve toggle on L+R+Minus) are
+           // off from the optimisation phase (2026-12-28); the cvars stay for later investigations.
+           // Run 15: the game's 2x targets drawn single-sample (less GPU time and memory).
+           "me2_renut_no_game_msaa = true\n";
   }
 
   void OnPostInitLogging() override {
