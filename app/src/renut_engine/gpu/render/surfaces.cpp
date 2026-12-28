@@ -107,6 +107,7 @@ REXCVAR_DEFINE_BOOL(me2_renut_ui_starter_check, true, "ME2/Renderer",
 // dropped as a starter every time the game opened a menu or saved: after the final pass DAO draws the finished image
 // into its own small targets (the menu's blurred backdrop at 640x360, the save's 436x256 thumbnail). Each drop left the
 // HUD at the scene's resolution for 60, 120, 240... frames. Starters in this list are never dropped.
+REXCVAR_DECLARE(int32_t, dao_renut_shadow_quality);  // graphics_options.cpp
 REXCVAR_DEFINE_STRING(dao_renut_ui_sticky_starters, "", "DAO/Renderer",
                       "Pixel shaders (hex hashes, comma-separated) that stay final-pass starters once learned, even "
                       "when the game draws into other targets after its final pass (menus, save thumbnails)")
@@ -505,7 +506,13 @@ RenderScale ResolutionScale() {
 }
 
 void LatchResolutionScaleLocked() {
-  LatchGraphicsOptionsLocked();
+  // DAO-NX (2026-12-28, dao_renut_shadow_quality): a target's scale changed: every surface looks its scale up again
+  // (another scale is another target, TargetKey; the resolves from it rebuild their destinations, ResolveTarget).
+  if (LatchGraphicsOptionsLocked()) {
+    ++g_surface_epoch;
+    RGPU_INFO("[dao] shadow quality now {} (dao_renut_shadow_quality)",
+              REXCVAR_GET(dao_renut_shadow_quality) == 1 ? "low" : "normal");
+  }
   const std::string resolution = REXCVAR_GET(renut_resolution);
   // Codes of RenderScale.
   RenderScale scale{resolution == "360p"    ? 6u

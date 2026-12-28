@@ -263,6 +263,12 @@ class ReXApp : public ui::WindowedApp, public ui::WindowListener, public ui::Win
   const std::filesystem::path& update_data_root() const { return update_data_root_; }
   const std::filesystem::path& cache_root() const { return cache_root_; }
   const std::filesystem::path& metadata_root() const { return metadata_root_; }
+  /// DAO-NX (2026-12-28): the user's configuration file (an application menu that saves its own settings there).
+  const std::filesystem::path& config_path() const { return config_path_; }
+
+  /// DAO-NX (2026-12-28): true while the application's own menu is open: the game then sees an untouched controller,
+  /// as with the SDK's menus (any thread; the input system asks at every poll).
+  virtual bool GameInputBlocked() const { return false; }
 
   /// Set a callback that provides guest frame stats to the debug overlay.
   void SetGuestFrameStats(ui::DebugOverlayDialog::FrameStatsProvider provider);

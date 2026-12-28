@@ -33,6 +33,7 @@
 #include <rex/ui/keybinds.h>
 
 #include "cpu/sa2_enhancements.h"
+#include "dao_options_menu.h"
 #include "dao_switch_save.h"
 #include "me/sa2_render_mode.h"
 #include "renut_engine/gpu/banjo_renut_capture.h"
@@ -147,14 +148,16 @@ class DaoApp : public rex::ReXApp {
            // The user's targets (2026-12-28, optimisation phase): the scene at 540p handheld (render-scale code 4 = 3/4
            // on deko3d; the one DAO shader that reads the code, the EDRAM reload, says 0.75 too) and 720p docked; the
            // final pass (tonemap, HUD, menus) at 720p handheld and 1080p docked (me2_renut_ui_height_*), its tonemap
-           // upscaled with FXAA + FSR 1 EASU (me2_renut_ui_upscale 0; ME2's default 1 was bilinear: the "really blurry"
-           // 540p of run 16) and sharpened with FSR 1 RCAS (renut_fsr_sharpness, 0.2 stops = high).
+           // upscaled with FXAA + an upscale (ME2's default 1 was bilinear: the "really blurry" 540p of run 16) and
+           // sharpened with FSR 1 RCAS (renut_fsr_sharpness, 0.2 stops = high).
+           // gpu-fsr-shadows (2026-12-28; the user: "one upscaler + sharpener instead of being able to switch"): the
+           // upscale is Snapdragon GSR 1 (me2_renut_ui_upscale 3; run 25's EASU + RCAS took 5.9 ms of GPU a frame).
            "sa2_render_height_handheld = 540\nsa2_render_height_docked = 720\n"
            "me2_renut_ui_height_handheld = 720\nme2_renut_ui_height_docked = 1080\n"
-           "me2_renut_ui_upscale = 0\nrenut_fsr_sharpness = 0.2\n"
-           // gpu-upscale-cost (2026-12-28, a test build): L+R+Minus steps the upscale before RCAS, EASU -> bicubic ->
-           // bilinear, so the three can be compared on the console by eye and in the GPU profile.
-           "input_diag_cycle_shortcut = true\ndao_renut_upscale_cycle = true\n"
+           "me2_renut_ui_upscale = 3\nrenut_fsr_sharpness = 0.2\n"
+           // gpu-fsr-shadows: L+R+Minus opens DAO's options menu (dao_options_menu.cpp: shadows, sharpening, render
+           // resolution, frame counter; touch or controller; Save writes them into dao.toml).
+           "input_app_menu_shortcut = true\n"
            // The user's goal is a locked 30 fps: every frame released 1/30 s apart (me2_fps_limit, aligned to the
            // display's refreshes by banjo_display_sync). The game's own pacing reads the presentation interval at ME2's
            // device offset, which DAO's device need not share: its menus ran at 60 fps (run 18).
@@ -232,10 +235,17 @@ class DaoApp : public rex::ReXApp {
   }
 
 #if REX_PLATFORM_SWITCH
+  void OnConfigureFonts(ImFontAtlas* atlas) override { dao::options::AddFonts(atlas); }
+
   void OnCreateDialogs(rex::ui::ImGuiDrawer* drawer) override {
     if (banjo::renut_gpu::Active() && REXCVAR_GET(dao_startup_prewarm) && !REXCVAR_GET(dao_startup_prewarm_background))
       prewarm_dialog_ = std::make_unique<DaoShaderPrewarmDialog>(drawer);
+    // gpu-fsr-shadows: the options menu (L+R+Minus) and its frame counter.
+    dao::options::Install(drawer, config_path());
   }
+
+  // The options menu has the controller while it is open.
+  bool GameInputBlocked() const override { return dao::options::MenuOpen(); }
 
   // The guest starts once every shader is prepared; the preparation runs on its own thread (the UI thread keeps
   // drawing the screen), and its end does not depend on drawing.
@@ -355,6 +365,7 @@ class DaoApp : public rex::ReXApp {
     prewarm_stop_.store(true, std::memory_order_release);
     if (prewarm_worker_.joinable()) prewarm_worker_.join();
     prewarm_dialog_.reset();
+    dao::options::Uninstall();
 #endif
     sa2::capture::Stop();
     if (banjo::renut_gpu::Active()) renut::gpu::ShutdownRenderer();

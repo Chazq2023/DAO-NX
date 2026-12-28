@@ -23,6 +23,7 @@ Projects Lazarus adds on top of those:
 | [mk9-nx](https://github.com/Thorhax/mk9-nx) by Thorhax | Performance ideas (critical-section spinning, heap and deko3d memory tuning) | see that repository |
 | [xenia-canary](https://github.com/xenia-canary/xenia-canary) | GPU fixes ported into the SDK's PC (D3D12 ROV) path: Xenos sample positions, EDRAM sample layout | BSD-3-Clause |
 | [AMD FidelityFX Super Resolution 1](https://github.com/GPUOpen-Effects/FidelityFX-FSR) | `app/src/renut_engine/gpu/shaders/host/ffx_a.h`, `ffx_fsr1.h`: the final upscale (EASU) | MIT (`ffx_fsr1_LICENSE.txt`) |
+| [Snapdragon Game Super Resolution 1](https://github.com/SnapdragonStudios/snapdragon-gsr) by Qualcomm Innovation Center | `app/src/renut_engine/gpu/shaders/host/sgsr_ps.hlsl`: the final pass's SGSR upscale (ported from `sgsr1_mobile.h`) | BSD-3-Clause (`sgsr1_LICENSE.txt`) |
 | NVIDIA FXAA 3.11 | `app/src/renut_engine/gpu/shaders/host/ffx_fxaa3_11.h`: anti-aliasing before the upscale (patched luma fetch) | BSD-3-Clause (`ffx_fxaa3_11_LICENSE.txt`) |
 | [stb](https://github.com/nothings/stb) by Sean Barrett | `stb_image.h` (from the SDK's third-party tree): PNG decoding in `me2_me1_import.cpp` | MIT / public domain |
 

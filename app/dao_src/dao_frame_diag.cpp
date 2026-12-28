@@ -24,6 +24,7 @@
 #include <rex/logging.h>
 #include <rex/platform.h>
 
+#include "dao_frame_diag.h"
 #include "renut_engine/gpu/sa2_renut_pacing.h"
 
 #if REX_PLATFORM_SWITCH
@@ -65,10 +66,41 @@ struct State {
 };
 State g_state;  // the Swap's thread only
 
+// gpu-fsr-shadows (2026-12-28): the options menu's frame counter (dao_show_fps): the frames of the last half second.
+struct Counter {
+  bool init = false;
+  Clock::time_point start{};
+  uint32_t frames = 0;
+  double worst = 0.0;
+};
+Counter g_counter;  // the Swap's thread only
+std::atomic<float> g_shown_fps{0.0f}, g_shown_ms{0.0f}, g_shown_worst{0.0f};
+
+void CountFrame(Clock::time_point now, double frame_ms) {
+  Counter &c = g_counter;
+  if (!c.init) {
+    c.init = true;
+    c.start = now;
+    return;
+  }
+  ++c.frames;
+  c.worst = std::max(c.worst, frame_ms);
+  const double secs = std::chrono::duration<double>(now - c.start).count();
+  if (secs < 0.5)
+    return;
+  g_shown_fps.store(float(double(c.frames) / secs), std::memory_order_relaxed);
+  g_shown_ms.store(float(secs * 1000.0 / double(c.frames)), std::memory_order_relaxed);
+  g_shown_worst.store(float(c.worst), std::memory_order_relaxed);
+  c.start = now;
+  c.frames = 0;
+  c.worst = 0.0;
+}
+
 void OnFrame(double work_ms, double sleep_ms) {
   static const int32_t spike_ms = REXCVAR_GET(dao_diag_spike_ms);
   State &s = g_state;
   const auto now = Clock::now();
+  CountFrame(now, work_ms + sleep_ms);  // the whole frame, the pacing's sleep included
   const Io io = ReadIo();
   if (!s.init) {
     s.init = true;
@@ -137,3 +169,10 @@ struct RegisterObserver {
 } g_register_observer;
 
 }  // namespace
+
+namespace dao::frames {
+Summary Latest() {
+  return {g_shown_fps.load(std::memory_order_relaxed), g_shown_ms.load(std::memory_order_relaxed),
+          g_shown_worst.load(std::memory_order_relaxed)};
+}
+}  // namespace dao::frames

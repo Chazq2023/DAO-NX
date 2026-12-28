@@ -65,24 +65,26 @@
 // difference barely noticeable on the console).
 // DAO-NX (2026-12-28, gpu-upscale-cost: run 20's EASU + RCAS took 5.9 ms of a 30 ms frame at 460 MHz): 2 = a
 // Catmull-Rom bicubic (bicubic_ps, 5 bilinear reads), RCAS after each of the three (renut_fsr_sharpness).
-// dao_renut_upscale_cycle: L+R+Minus (input_diag_cycle_shortcut, g_rex_diag_cycle) steps the upscale on from the
-// configured one, EASU -> bicubic -> bilinear -> EASU, for a picture and GPU-time comparison on the console.
+// DAO-NX (2026-12-28, gpu-fsr-shadows; the user: "one upscaler + sharpener instead of being able to switch"): 3 =
+// Snapdragon Game Super Resolution 1 (sgsr_ps; Qualcomm, BSD-3-Clause): one bilinear read a pixel, and on edges 12
+// texels of luma with a Lanczos-2 approximation, where EASU reads 12 texels of colour at every pixel. DAO's only
+// upscale (BuiltInConfig), RCAS after it. The L+R+Minus cycle of gpu-upscale-cost is gone: that chord opens DAO's
+// options menu now (dao_options_menu.cpp).
 REXCVAR_DEFINE_INT32(me2_renut_ui_upscale, 1, "ME2/Renderer",
-                     "Final pass upscale with me2_renut_ui_tonemap_low: 0 = FSR 1 EASU, 1 = bilinear, 2 = bicubic")
-    .range(0, 2)
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-REXCVAR_DEFINE_BOOL(dao_renut_upscale_cycle, false, "DAO/Renderer",
-                    "L+R+Minus steps the final pass upscale: FSR 1 EASU, bicubic, bilinear (input_diag_cycle_shortcut)")
+                     "Final pass upscale with me2_renut_ui_tonemap_low: 0 = FSR 1 EASU, 1 = bilinear, 2 = bicubic, "
+                     "3 = Snapdragon GSR 1")
+    .range(0, 3)
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 // DAO-NX (2026-12-28, optimisation phase; the user: "FSR high sharpening"): FSR 1 RCAS after the final pass's EASU
 // (me2_renut_ui_upscale 0): EASU into a texture of the output size (textures.cpp UiUpscaleScratchLocked), RCAS from it into
 // the final pass's target. AMD's scale: 0 = the most sharpening, each further unit (a "stop") halves it; 0.2 = high.
 // Negative: no RCAS (EASU straight into the target, as before).
+// gpu-fsr-shadows: read at every frame, so DAO's options menu (L+R+Minus) changes it while the game runs; off saves the
+// RCAS pass and its texture of the output size.
 REXCVAR_DEFINE_DOUBLE(renut_fsr_sharpness, 0.2, "Nuts&Bolts/Graphics",
                       "FSR 1 sharpening (RCAS) after the final pass's upscale, in AMD's stops: 0 = strongest, 0.2 = "
-                      "high, 1 = half, 2 = a quarter; negative = off. Read at start")
-    .range(-1.0, 4.0)
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+                      "high, 1 = half, 2 = a quarter; negative = off")
+    .range(-1.0, 4.0);
 REXCVAR_DEFINE_INT32(me2_renut_ui_upscale_ab_s, 0, "ME2/Renderer",
                      "A/B: alternate me2_renut_ui_upscale with the other upscale every this many seconds; 0 = off")
     .range(0, 3600)
@@ -1870,43 +1872,41 @@ bool UiUpscaleSurfaceLocked(HostSurface *low, HostSurface *high) {
   if (!aa)
     return false;
   TransitionTextureLocked(aa, plume::RenderTextureLayout::SHADER_READ);
-  // me2_renut_ui_upscale(_ab_s), dao_renut_upscale_cycle: this frame's upscale, 0 = EASU, 1 = bilinear, 2 = bicubic.
+  // me2_renut_ui_upscale(_ab_s): this frame's upscale, 0 = EASU, 1 = bilinear, 2 = bicubic, 3 = SGSR.
   static const int32_t upscale_cvar = REXCVAR_GET(me2_renut_ui_upscale);
   static const int32_t upscale_ab_s = REXCVAR_GET(me2_renut_ui_upscale_ab_s);
-  static const bool upscale_cycle = REXCVAR_GET(dao_renut_upscale_cycle);
   int mode = upscale_cvar;
-  if (upscale_cycle) {
-    // EASU -> bicubic -> bilinear, from the configured one on.
-    static constexpr int kCycle[3] = {0, 2, 1};
-    const uint32_t start = mode == 2 ? 1u : mode == 1 ? 2u : 0u;
-    mode = kCycle[(start + g_rex_diag_cycle.load(std::memory_order_relaxed) % 3u) % 3u];
-  }
   if (upscale_ab_s > 0) {
     static const auto ab_start = std::chrono::steady_clock::now();
     const auto secs = std::chrono::duration_cast<std::chrono::seconds>(std::chrono::steady_clock::now() - ab_start).count();
     if ((secs / upscale_ab_s) & 1)
       mode = mode == 1 ? 0 : 1;
   }
-  if ((mode == 1 && !s.present_ps) || (mode == 2 && !s.bicubic_ps))
+  if ((mode == 1 && !s.present_ps) || (mode == 2 && !s.bicubic_ps) || (mode == 3 && !s.sgsr_ps))
     mode = 0;
-  const bool bilinear = mode == 1, bicubic = mode == 2;
-  plume::RenderShader *const upscale_ps =
-      bilinear ? s.present_ps.get() : bicubic ? s.bicubic_ps.get() : s.fsr_easu_ps.get();
-  static const char *const kModeNames[3] = {"FSR 1 EASU", "bilinear", "bicubic"};
-  // renut_fsr_sharpness: the upscale into a texture of the output size, then RCAS from it into 'high'.
-  static const double sharpness = REXCVAR_GET(renut_fsr_sharpness);
+  const bool bilinear = mode == 1, bicubic = mode == 2, sgsr = mode == 3;
+  plume::RenderShader *const upscale_ps = bilinear  ? s.present_ps.get()
+                                          : bicubic ? s.bicubic_ps.get()
+                                          : sgsr    ? s.sgsr_ps.get()
+                                                    : s.fsr_easu_ps.get();
+  static const char *const kModeNames[4] = {"FSR 1 EASU", "bilinear", "bicubic", "Snapdragon GSR 1"};
+  // renut_fsr_sharpness, at every frame (DAO's options menu): the upscale into a texture of the output size, then RCAS
+  // from it into 'high'.
+  const double sharpness = REXCVAR_GET(renut_fsr_sharpness);
   const bool rcas = sharpness >= 0.0 && s.fsr_rcas_ps;
   static int last_mode = -1;
-  if (mode != last_mode) {
+  static double last_sharpness = -2.0;
+  if (mode != last_mode || sharpness != last_sharpness) {
     last_mode = mode;
+    last_sharpness = sharpness;
     RGPU_INFO("[me2-ui] final pass upscale now {}{} (me2_renut_ui_upscale {}, me2_renut_ui_upscale_ab_s {}, "
-              "dao_renut_upscale_cycle {})",
-              kModeNames[mode], rcas ? " + RCAS" : "", upscale_cvar, upscale_ab_s, upscale_cycle);
+              "renut_fsr_sharpness {})",
+              kModeNames[mode], rcas ? " + RCAS" : "", upscale_cvar, upscale_ab_s, sharpness);
   }
   // gpu-upscale-cost: the upscale and RCAS each under their own label (run 20 had them as one, 5.9 ms).
-  static const uint32_t kUpscaleProfileLabels[3] = {gpu_profile::Label("final pass EASU"),
-                                                    gpu_profile::Label("final pass bilinear"),
-                                                    gpu_profile::Label("final pass bicubic")};
+  static const uint32_t kUpscaleProfileLabels[4] = {
+      gpu_profile::Label("final pass EASU"), gpu_profile::Label("final pass bilinear"),
+      gpu_profile::Label("final pass bicubic"), gpu_profile::Label("final pass SGSR")};
   static const uint32_t kRcasProfileLabel = gpu_profile::Label("final pass RCAS");
   const plume::RenderRect out = ScaleRect(plume::RenderRect(0, 0, int32_t(high->width), int32_t(high->height)), high->scale);
   HostTexture *up_out = nullptr;
@@ -1937,6 +1937,7 @@ bool UiUpscaleSurfaceLocked(HostSurface *low, HostSurface *high) {
     pipeline->setName(up_out     ? "renut final pass tonemap (FSR 1 RCAS)"
                       : bilinear ? "renut final pass tonemap (bilinear)"
                       : bicubic  ? "renut final pass tonemap (bicubic)"
+                      : sgsr     ? "renut final pass tonemap (SGSR)"
                                  : "renut final pass tonemap (FSR 1 EASU)");
   }
   Targets t;
@@ -1976,7 +1977,8 @@ bool UiUpscaleSurfaceLocked(HostSurface *low, HostSurface *high) {
     push.param0 = 1.0f;
     push.param1 = 0.0f;
     cmd->setGraphicsPushConstants(0, &push, 0, sizeof(push));
-  } else if (bicubic) {
+  } else if (bicubic || sgsr) {
+    // bicubic_ps, sgsr_ps: the input's size from the texture itself.
     cmd->setGraphicsPushConstants(0, &push, 0, sizeof(push));
   } else {
     const EasuPush easu{push, MakeEasuConstants(aa->alloc_width, aa->alloc_height,
