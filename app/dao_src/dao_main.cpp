@@ -143,7 +143,11 @@ class DaoApp : public rex::ReXApp {
            "sa2_renut_msaa = 0\nswitch_profile_report = true\nswitch_profile_stacks = false\n"
            // A and B as the Switch names them (the Switch's A confirms, as the 360's A); X and Y stay by position.
            "input_p1_a = \"A\"\ninput_p1_b = \"B\"\ninput_p2_a = \"A\"\ninput_p2_b = \"B\"\n"
-           "sa2_render_height_handheld = 360\nsa2_render_height_docked = 360\n";
+           "sa2_render_height_handheld = 360\nsa2_render_height_docked = 360\n"
+           // DAO's data is 6.5 GB, over FAT32's 4 GB file limit, so the console's single-file pack builder always
+           // gives up, after 90 s of listing the folder (run 1, 2026-12-28). A split pack built on the computer
+           // (tools/build_asset_pack.py --split-mb) is still mounted when present: asset_pack stays on.
+           "asset_pack_build = false\n";
   }
 
   void OnPostInitLogging() override {

@@ -121,13 +121,34 @@ passing `-nostdinc++ -isystem <SDK>/usr/include/c++/v1` fixes it.
     1.5 h on the i7-9750H (JOBS=6); a rebuild after an app change takes under a minute. Fixed on the way: the
     renderer's host shaders used Linux's `dxc` (now `dxc-macos` on macOS, `gpu.cmake`), and the build had no game
     shader table yet (`build_switch.sh` writes an empty one, layout 7, until the shader pipeline exists).
-  - **Not yet run.** Next session: find where the runtime looks for the game on the Switch (the SD layout), extract
-    the whole disc + TU7 into it, run in Ryujinx or on the console (full memory: hold R while starting a game), and
-    read `dao.log` to see how far the game gets before it stops at its first GPU fence.
+- 2026-12-28, **milestone 1 reached on the console** (runs 1-4, logs in `out/run*/`, never committed).
+  - SD layout: `sdmc:/switch/dao-nx/dao.nro` + `game_root/` (the whole disc without `$SystemUpdate`, TU7's
+    `default.xexp` next to `default.xex`, which the runtime applies at load, and its 25 files in
+    `packages/core/patch/`), 6.5 GB, the largest file 643 MB (FAT32 is fine). Logs in `logs/`, saves in `dao/`, the
+    file index in `cache/`. The first start lists the 9,452 files once (`cache/vfs_index_game_root.bin`).
+  - `asset_pack_build = false` (DAO's built-in config): the console's single-file pack builder spent 90 s listing the
+    folder only to give up, the data being over FAT32's 4 GB limit. A split pack built on the computer
+    (`tools/build_asset_pack.py --split-mb 3072`) would still be mounted: a later load-time optimisation.
+  - Runs 2 and 3 stopped at "Call to invalid or unregistered function" (0x82F1C5A0, then 0x82AC5F40): frameless
+    leaves with no `.pdata` entry, reached only through a pointer (a sort comparator, a vtable slot), that the codegen
+    had folded into the function before them. `tools/find_missed_entries.py` sweeps all code outside `.pdata`, splits
+    it into functions and keeps those whose address is taken (171 vtable slots, 23 lis/addi pointers, the 24
+    `.pdata`-end cases among them), leaving out switch cases after a computed `bctr` and anything with no reference.
+    218 overrides added; the codegen then dropped 16 old entries that were labels inside the new functions (each
+    checked: reached only by branches from its own function).
+  - Run 4 (5.5 min, no crash, ended by closing it): the main thread, `Eclipse::Update`, `Eclipse::Streaming`,
+    `Eclipse::WorkerThread0/1`, audio (mixing, silent) and Bink start; the game reads its data, the TU7 patch files,
+    `guiexport.erf`, and opens the intro movies (`dragon_age_ea_logo.bik`, `edge_logo_withaudio.bik`,
+    `dragon_age_main.bik`). Then **`DragonAge::Render` spins at 99.7 % of a core**: with the game hooks off its
+    Direct3D talks to a GPU that never answers (`VdInitializeRingBuffer` etc. are ignored). Black screen, as expected.
+  - Harmless failed opens: `E:\DAGame\BioWare\Dragon Age\...` (a BioWare developer PC path), `D:\packages\core\override\`
+    and `data\sku.ini` (not on the disc). `UPDATE:\` is not mounted; the TU7 files are found through `D:` anyway. To
+    check in phase 5: that every TU7 file is read from `packages/core/patch/`.
+  - The shader preparation screen shows for 0.5 s (no game shaders yet), then the game starts.
 
 ## Next steps
 
-1. Milestone 1 test run (above), then merge `app-build-dao` into `main`.
+1. Merge `app-build-dao` into `main`.
 2. Look inside `shaders.erf` and a `.gpu.rim`: compiled shader code on disc, or HLSL compiled at run time? This
    decides how much of the shader pipeline (phase 6) can be done before the renderer works.
 3. Phase 5: DAO's 35 Direct3D functions and device layout (adapt `tools/me2_renut_hooks.py`), then the 290 hook sites.
