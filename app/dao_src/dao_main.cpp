@@ -156,12 +156,13 @@ class DaoApp : public rex::ReXApp {
            // menu (run 9: 32 UI draws on the frame's first, the EDRAM reload's, vertex shader and no colour target)
            // came out black. Off: every delta compares the chunks the render thread reads (sa2-nx's way).
            "me2_renut_watch_chunks = false\n"
-           // Phase 6 diagnostics (runs 8-11, 2026-12-28). Every draw of two menu frames ([drawlog], 45 s after the
-           // first draw: the menu starts 31-38 s after it). Run 11: the freeze entering character creation (run 10:
-           // Eclipse::Update at 100 % CPU, no Swap) by CPU stack samples in rex_profile.log, and every draw's rebuilt
-           // device checked against a whole copy (the menu's garbled text: a constant change missed?).
-           "banjo_renut_diag_draw_log_s = 45\n"
-           "switch_profile_stacks = true\nsa2_renut_snapshot_deltas_verify = true\n";
+           // Phase 6 diagnostics (runs 8-13, 2026-12-28). [drawlog]: every draw of one frame 45 s after the first
+           // draw and again every 30 s (run 13: gameplay frames, where run 12 drew particles and UI but no mesh). CPU
+           // stack samples in rex_profile.log (run 11 found the occlusion-query freeze by them). L+R+Minus steps the
+           // raster mode (dao_diag_raster_cycle: as set, colour depth ALWAYS, no culling, no depth and no culling).
+           "banjo_renut_diag_draw_log_s = 45\ndao_diag_draw_log_every_s = 30\n"
+           "input_diag_cycle_shortcut = true\ndao_diag_raster_cycle = true\n"
+           "switch_profile_stacks = true\n";
   }
 
   void OnPostInitLogging() override {

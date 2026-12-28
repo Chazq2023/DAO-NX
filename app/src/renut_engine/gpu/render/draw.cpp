@@ -81,6 +81,18 @@ REXCVAR_DEFINE_STRING(banjo_renut_diag_stream_dump_vs, "", "Banjo/Renut",
 REXCVAR_DEFINE_INT32(banjo_renut_diag_draw_log_s, 0, "Banjo/Renut",
                      "Diagnostic: this many seconds after the first draw, log every draw of the next two frames "
                      "([drawlog]: shaders, counts, target, state; 0 = off)");
+// DAO-NX (2026-12-28, phase 6 diagnostics): run 12 drew DAO's particles and UI but none of its meshes.
+// dao_diag_raster_cycle: L+R+Minus (the SDK's input_diag_cycle_shortcut, g_rex_diag_cycle) steps through raster modes
+// ORed into mgr_renut_diag_raster_override: 0 as the game sets it, 1 colour draws' depth func ALWAYS (32), 2 no culling
+// (2), 3 no depth test and no culling (1 | 2). dao_diag_draw_log_every_s: banjo_renut_diag_draw_log_s's capture again
+// every this many seconds, one frame each (0: once, two frames).
+REXCVAR_DEFINE_BOOL(dao_diag_raster_cycle, false, "DAO/Diagnostics",
+                    "L+R+Minus steps the raster mode: as set, colour depth ALWAYS, no culling, no depth and no culling")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_INT32(dao_diag_draw_log_every_s, 0, "DAO/Diagnostics",
+                     "banjo_renut_diag_draw_log_s: log one frame's draws again every this many seconds (0: once)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+extern "C" std::atomic<uint32_t> g_rex_diag_cycle;  // sdk/src/input/switch/switch_input_driver.cpp
 REXCVAR_DEFINE_INT32(mgr_renut_diag_raster_override, 0, "MGR/Diagnostics",
                     "Diagnostic only: 1 no depth, 2 no culling, 4 no stencil, 8 skip prepasses, 16 clear depth before colour, 32 colour depth func always, 64 depth-only func always")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
@@ -3783,7 +3795,12 @@ PipelineKey MakeKey(const GuestDevice &device, const ShaderRecord *vs, const Sha
       }
     }
   }
-  const u32 raster_override = REXCVAR_GET(mgr_renut_diag_raster_override);
+  u32 raster_override = REXCVAR_GET(mgr_renut_diag_raster_override);
+  static const bool raster_cycle = REXCVAR_GET(dao_diag_raster_cycle);  // DAO-NX (2026-12-28, see the cvar)
+  if (raster_cycle) {
+    static constexpr u32 kCycleBits[4] = {0, 32, 2, 1 | 2};
+    raster_override |= kCycleBits[g_rex_diag_cycle.load(std::memory_order_relaxed) % 4];
+  }
   if (raster_override & 1) key.depth_control &= ~6u;
   if (raster_override & 2) key.mode_control &= ~3u;
   if (raster_override & 4) key.depth_control &= ~1u;
@@ -4955,13 +4972,21 @@ void DrawLog(const DrawCall &call, const Geometry &geometry, const ShaderRecord 
   static uint64_t first_frame = 0;
   static uint32_t ordinal = 0;
   static uint64_t ordinal_frame = 0;
+  // DAO-NX (2026-12-28): dao_diag_draw_log_every_s, a capture of one frame again every that many seconds.
+  static const int32_t every = REXCVAR_GET(dao_diag_draw_log_every_s);
+  static const uint64_t frames = every > 0 ? 1 : 2;
+  static auto next = start + std::chrono::seconds(at);
   const uint64_t frame = TextureFrameLocked();
-  if (!first_frame) {
-    if (std::chrono::steady_clock::now() - start < std::chrono::seconds(at))
+  if (!first_frame || (every > 0 && frame >= first_frame + frames)) {
+    const auto now = std::chrono::steady_clock::now();
+    if (now < next)
       return;
     first_frame = frame + 1;  // from the next whole frame
+    next = now + std::chrono::seconds(std::max(every, 1));
+    RGPU_INFO("[drawlog] capture of frame {} (raster mode {})", first_frame,
+              g_rex_diag_cycle.load(std::memory_order_relaxed) % 4);
   }
-  if (frame < first_frame || frame > first_frame + 1)
+  if (frame < first_frame || frame >= first_frame + frames)
     return;
   if (frame != ordinal_frame) {
     ordinal_frame = frame;

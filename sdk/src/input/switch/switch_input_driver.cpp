@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <bit>
 #include <cctype>
 #include <cmath>
@@ -60,6 +61,15 @@ REXCVAR_DEFINE_BOOL(input_gyro_invert_y, false, "Input", "Gyro aiming: invert up
 REXCVAR_DEFINE_BOOL(input_switch_diagnostic_shortcuts, false, "Input",
                     "Enable diagnostic controller chords: L+R+ZL toggles GPU A/B tests; "
                     "L+R+ZR opens the controller applet");
+
+// DAO-NX (2026-12-28, phase 6 diagnostics): L+R+Minus steps g_rex_diag_cycle, a counter a renderer diagnostic reads
+// (Renut's dao_diag_raster_cycle); the game does not see Minus while L and R are held.
+REXCVAR_DEFINE_BOOL(input_diag_cycle_shortcut, false, "Input",
+                    "L+R+Minus steps the diagnostic counter g_rex_diag_cycle (the game does not see that Minus)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+extern "C" {
+std::atomic<uint32_t> g_rex_diag_cycle{0};
+}
 
 // Remapping, per player: which Switch buttons press each Xbox 360 button, read at start (sa2.toml sections
 // [input_p1] and [input_p2]: a = "B, ZR" there is input_p1_a). Empty = the default (the layout above for A/B/X/Y; for
@@ -794,6 +804,11 @@ void SwitchInputDriver::Poll(size_t index) {
 #endif
   }
   DispatchMenuShortcuts(slot, held);
+  // DAO-NX (2026-12-28): L+R+Minus is the diagnostic step (DispatchMenuShortcuts): the game must not see that Minus.
+  static const bool diag_cycle = REXCVAR_GET(input_diag_cycle_shortcut);
+  if (diag_cycle && (held & (HidNpadButton_L | HidNpadButton_R)) == (HidNpadButton_L | HidNpadButton_R)) {
+    held &= ~uint64_t(HidNpadButton_Minus);
+  }
   // L+R+X / L+R+Y adjust the gyro sensitivity (DispatchMenuShortcuts): the game must not also see X and Y then.
   if (REXCVAR_GET(input_gyro) != 0 &&
       (held & (HidNpadButton_L | HidNpadButton_R)) == (HidNpadButton_L | HidNpadButton_R)) {
@@ -936,6 +951,16 @@ void SwitchInputDriver::DispatchMenuShortcuts(Slot& slot, uint64_t held) {
     }
   }
   slot.menu_shortcuts = applet_now ? (slot.menu_shortcuts | kBitApplet) : (slot.menu_shortcuts & ~kBitApplet);
+
+  // DAO-NX (2026-12-28): L+R+Minus steps g_rex_diag_cycle (input_diag_cycle_shortcut).
+  const uint64_t kBitCycle = uint64_t(1) << 12;
+  static const bool cycle_on = REXCVAR_GET(input_diag_cycle_shortcut);
+  const bool cycle_now = cycle_on && modifier && (held & HidNpadButton_Minus) != 0;
+  if (cycle_now && !(slot.menu_shortcuts & kBitCycle)) {
+    const uint32_t step = g_rex_diag_cycle.fetch_add(1, std::memory_order_relaxed) + 1;
+    REXLOG_INFO("menu shortcut: diagnostic step {}", step);
+  }
+  slot.menu_shortcuts = cycle_now ? (slot.menu_shortcuts | kBitCycle) : (slot.menu_shortcuts & ~kBitCycle);
 
   /*
    * L+R+X / L+R+Y: gyro aiming sensitivity up / down by 0.5 while gyro aiming is on (input_gyro; from
