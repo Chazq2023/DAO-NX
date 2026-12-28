@@ -122,7 +122,49 @@ int Fast(u32 guest_va) {
 
 } // namespace
 
+namespace {
+// DAO-NX (2026-12-28): ReserveArena's block, handed out from its start.
+std::mutex g_arena_mutex;
+u32 g_arena_next = 0;
+u32 g_arena_end = 0;
+
+u32 AllocPhysicalFromHeap(u32 size);
+}  // namespace
+
+bool ReserveArena(u32 size) {
+  std::lock_guard lock(g_arena_mutex);
+  if (g_arena_end)
+    return true;
+  const u32 guest_va = AllocPhysicalFromHeap(size);
+  if (!guest_va) {
+    RGPU_ERROR("Renderer guest arena: reserving {} MiB of guest physical memory failed", size >> 20);
+    return false;
+  }
+  g_arena_next = guest_va;
+  g_arena_end = guest_va + size;
+  RGPU_INFO("Renderer guest arena: {} MiB of guest physical memory at {:#010x}, reserved before the game starts",
+            size >> 20, guest_va);
+  return true;
+}
+
 u32 AllocPhysicalBlock(u32 size) {
+  const u32 rounded = (size + 0xFFFFu) & ~0xFFFFu;
+  {
+    std::lock_guard lock(g_arena_mutex);
+    if (rounded && g_arena_end - g_arena_next >= rounded) {
+      const u32 guest_va = g_arena_next;
+      g_arena_next += rounded;
+      return guest_va;
+    }
+    if (g_arena_end)
+      RGPU_WARN("Renderer guest arena: {} bytes do not fit in the {} left; from the guest heap", size,
+                g_arena_end - g_arena_next);
+  }
+  return AllocPhysicalFromHeap(size);
+}
+
+namespace {
+u32 AllocPhysicalFromHeap(u32 size) {
   // The physical window (64 KiB pages) maps host and guest addresses 1:1 in
   // offset, so a host pointer into it round-trips to a guest VA.
   rex::memory::BaseHeap *heap = REX_KERNEL_MEMORY()->LookupHeapByType(true, 64u * 1024u);
@@ -140,6 +182,7 @@ u32 AllocPhysicalBlock(u32 size) {
   }
   return guest_va;
 }
+}  // namespace
 
 bool Init() {
   std::lock_guard lock(g_heap_mutex);

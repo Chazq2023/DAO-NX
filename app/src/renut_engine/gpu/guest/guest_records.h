@@ -56,6 +56,13 @@ uint64_t Generation();
 // Begin*Vertices scratch). Never freed. 0 on failure.
 u32 AllocPhysicalBlock(u32 size);
 
+// DAO-NX (2026-12-28): reserves `size` bytes of the guest physical window at once, before the game starts; from then
+// on AllocPhysicalBlock hands out its blocks from there first (64 KiB granular, never freed), and from the heap once it
+// is used up. Dragon Age takes all the physical memory it finds free but 6 MB into one pool at start-up (sub_826613C0:
+// MmQueryStatistics, then XPhysicalAlloc of the available bytes - 0x600000), so the record heap's 8 MB reserved later,
+// at Direct3D_CreateDevice, found no room. Reserved first, the renderer's memory is left out of what the game sees.
+bool ReserveArena(u32 size);
+
 } // namespace records
 
 // T must start with its X360 prefix and have 'RecordKind kind' and 'u32 self_va'.

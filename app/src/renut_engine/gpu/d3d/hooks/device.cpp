@@ -50,7 +50,7 @@
 #include "renut_engine/gpu/guest/command_buffers.h"
 #include "renut_engine/gpu/d3d/d3d.h"
 #include "renut_engine/gpu/d3d/d3d_native.h"
-#include "renut_engine/gpu/d3d/me2_hook_map.h"
+#include "renut_engine/gpu/d3d/dao_hook_map.h"
 #include "renut_engine/gpu/render/draw.h"
 #include "renut_engine/gpu/guest/guest_memory.h"
 #include "renut_engine/gpu/guest/guest_records.h"
@@ -215,7 +215,12 @@ constexpr u32 kDeviceOffsetPerfFrequency = 21588;  // [21588]
 constexpr u32 kDeviceOffsetTitleMinusOne = 23380;
 // Import slot holding the address of the kernel's VdGlobalDevice variable.
 // sa2-nx: SA2's (sub_8255C3D8 stores the title device there) [0x820007FC].
-constexpr u32 kVdGlobalDeviceImportSlot = 0x82000800;  // me2: IsFencePending sub_82AA10D8 (title process)
+// DAO-NX (2026-12-28): DAO's two slots, chosen by the process type as its own code does (the hardware path
+// sub_82DA4800, the ring callback writer sub_82DA2168): 0x8200093C for process type 2, 0x82000938 otherwise.
+// ME2's was 0x82000800.
+u32 VdGlobalDeviceImportSlot() {
+  return KeGetCurrentProcessType() == 2 ? 0x8200093Cu : 0x82000938u;
+}
 
 constexpr u32 kE_OUTOFMEMORY = 0x8007000Eu;
 
@@ -441,7 +446,7 @@ bool InitializeTitleDevice(native::Device d, u32 present_parameters) {
 
   // D3D reads the device through the kernel's VdGlobalDevice from any thread
   // (resource locks, blockers).
-  if (const u32 global = LoadGuestU32(kVdGlobalDeviceImportSlot))
+  if (const u32 global = LoadGuestU32(VdGlobalDeviceImportSlot()))
     *GuestPtr<be_u32>(global) = d.va;
 
   const float frequency = float(KeQueryPerformanceFrequency());
@@ -1365,7 +1370,7 @@ void BlockOnFence(u32 device_va, u32 fence) {
 }
 
 u32 GlobalDevice() {
-  const u32 global = LoadGuestU32(kVdGlobalDeviceImportSlot);
+  const u32 global = LoadGuestU32(VdGlobalDeviceImportSlot());
   return global ? LoadGuestU32(global) : 0;
 }
 
@@ -1402,39 +1407,46 @@ void SetFence(u32 device_va) {
 // ---------------------------------------------------------------------------
 // me2-nx-deko (2026-10-25): Mass Effect 2's hooks (XDK 2.0.8955; N&B's addresses in brackets, MGR's in braces)
 // ---------------------------------------------------------------------------
-// ME2's Direct3D is N&B's code with N&B's private layout but for the block N&B 0x2E30-0x3387, which lies 8 bytes later
-// (d3d.h, d3d_native.h, tools/me2_layout_port.py; each field read from ME2's code: docs/d3d-map.md, base-game
-// addresses). The ring, fence and swap hooks above run as they are at ME2's addresses. What differs:
-//   - Creation: ME2 links a Direct3D_CreateDevice of one argument (the presentation parameters) that always builds the
-//     title device, runs D3D's hardware path (sub_82AA8A20) and stores the device in D3D's global pointer 0x833D074C.
-//     Me2CreateDevice does the same without the GPU: the device and its side buffer from the game's own allocator, the
-//     fields the creation sets, then the hardware path's steps that only build device state (the PM4 snippets, the
-//     deferred-work queue and its thread, the shader GPR buffers, XenonGpu_Initialize, InitializePresentationParameters,
-//     InitializeApiState, the viewport) and natively what touches the kernel's GPU (critical sections, VdGlobalDevice,
-//     the timer frequency); left out: the GPU interrupt callback, the ring buffer setup, the display's notification
-//     routines and the GPU's swap setup (sub_82AB2C48).
-//   - The state setters, Clear's and Resolve's device work and the Present stay ME2's code, as in MGR: they write the
-//     device's shadows, which the draws read, and their packets go into the ring sink.
-//   - No public D3DDevice_InsertCallback: D3D's own callbacks (the swap's, the tiling worker's) go through the ring
-//     writer sub_82AA0DA0 (device, ring, type, callback, context) -> ring.
+// DAO-NX (2026-12-28): Dragon Age: Origins' Direct3D (XDK 2.0.8276; tools/dao_d3d_map.py) has ME2's private layout at
+// every field read so far (the N&B 0x2E30-0x3387 block 8 bytes later, as in ME2: d3d.h, d3d_native.h), so the ring,
+// fence and swap hooks above run as they are, at DAO's addresses. What differs from ME2:
+//   - Creation: DAO links the full Direct3D_CreateDevice (Adapter, DeviceType, pUnused, BehaviorFlags,
+//     pPresentationParameters, ppReturnedDeviceInterface), as N&B's, and returns the device through its last argument
+//     (ME2's took the presentation parameters alone and stored the device in a global). Its title device is built by
+//     DAO's own code as ME2's was: the device block from D3D's allocator (sub_82D8E718), its fields (sub_82DA4790), the
+//     behavior flags, then the hardware path (sub_82DA4800), which is ME2's step for step. DaoCreateDevice runs that path
+//     without the GPU: the steps that only build device state (the PM4 snippets, the deferred-work queue and its thread,
+//     the shader GPR buffers, XenonGpu_Initialize, InitializePresentationParameters, InitializeApiState, the viewport)
+//     are DAO's code, and what touches the kernel's GPU is native (critical sections, VdGlobalDevice, the timer
+//     frequency). Left out: sub_82DA46F8 (VdInitializeEngines, the graphics interrupt callback, the title terminate
+//     notifications; it zeroes +16712), ExGetXConfigSetting into +16716 (nothing reads it), the ring buffer setup
+//     (SetRingBufferParameters), the debugger's counters (the import slot 0x820007FC), the first KickOff, the GPU's swap
+//     setup (sub_82DAA4C0), the EDRAM retraining (sub_82DAE148) and VdIsHSIOTrainingSucceeded (0x83277174 stays 0).
+//   - Device type 2 (D3D's no-hardware device, which records command buffers only) is left to DAO's own code.
+//   - The state setters, Clear's and Resolve's device work and the Present stay DAO's code, as in ME2 and MGR: they
+//     write the device's shadows, which the draws read, and their packets go into the ring sink.
+//   - D3D's callbacks (the swap's, the tiling worker's, and the public D3DDevice_InsertCallback sub_82DA2850) all go
+//     through the ring writer sub_82DA2168 (device, ring, type, callback, context) -> ring, as ME2's.
 
-REX_EXTERN(__imp__sub_82C4B240);  // ME2's physical allocator (size, flags) -> address, as Direct3D_CreateDevice calls it
-REX_EXTERN(__imp__sub_82C47188);  // GetCurrentThreadId, as Direct3D_CreateDevice calls it
-REX_EXTERN(__imp__sub_82A8FAA0);  // hardware path: the device's PM4 snippets (+23988..+23996)
-REX_EXTERN(__imp__sub_82AAAD90);  // hardware path: D3D's deferred-work queue and its thread (sub_82AAA768)
-REX_EXTERN(__imp__sub_82A92AC0);  // hardware path: the shader GPR / constant buffers (+13780.., +14816)
-REX_EXTERN(__imp__sub_82AAB0E0);  // D3D::XenonGpu_Initialize (CDevice*)
-REX_EXTERN(__imp__sub_82AA85C8);  // D3D::InitializePresentationParameters (CDevice*, D3DPRESENT_PARAMETERS*)
-REX_EXTERN(__imp__sub_82AA82E8);  // D3D::InitializeApiState (CDevice*)
-REX_EXTERN(__imp__sub_82A9B0F0);  // the default viewport and window scissor (CDevice*, BOOL)
+REX_EXTERN(__imp__sub_82D8E8E0);  // Direct3D_CreateDevice (the original, for device type 2)
+REX_EXTERN(__imp__sub_82D8E718);  // the device block (size, alignment) -> device, zeroed, the raw block at device - 4
+REX_EXTERN(__imp__sub_82DA4790);  // the device's fields: m_ReferenceCount, +10880, creation thread, process type, side buffer
+REX_EXTERN(__imp__sub_826D0100);  // the game's physical free (raw block, attributes), as Direct3D_CreateDevice calls it
+REX_EXTERN(__imp__sub_82D8E768);  // hardware path: the device's PM4 snippets (+23988..+23996)
+REX_EXTERN(__imp__sub_82DA6978);  // hardware path: D3D's deferred-work queue and its thread
+REX_EXTERN(__imp__sub_82D95ED0);  // hardware path: the shader GPR / constant buffers (+13780.., +14816)
+REX_EXTERN(__imp__sub_82DA5108);  // D3D::XenonGpu_Initialize (CDevice*)
+REX_EXTERN(__imp__sub_82DA42F8);  // D3D::InitializePresentationParameters (CDevice*, D3DPRESENT_PARAMETERS*)
+REX_EXTERN(__imp__sub_82DA4090);  // D3D::InitializeApiState (CDevice*)
+REX_EXTERN(__imp__sub_82D8D648);  // the default viewport and window scissor (CDevice*, BOOL)
 
 namespace {
 
-constexpr u32 kMe2GlobalDevice = 0x833D074C;    // D3D's device pointer (166 loads in 126 functions)
 constexpr u32 kMe2DeviceFlags3 = 10942;         // the hardware path sets 0x04
-constexpr u32 kMe2DeviceSwapScratch = 10900;    // the swap's scratch word (SynchronizeToPresentationInterval) [10900] {11028}
+constexpr u32 kMe2DeviceSwapScratch = 10900;    // the swap's scratch word (the ring callback writer reads it) [10900] {11028}
 constexpr u32 kMe2DeviceDisplayLock = 16712;    // the hardware path zeroes it
-constexpr u32 kMe2DeviceTitleMinusOne = 23380;  // the hardware path's 41 words of -1
+constexpr u32 kMe2DeviceTitleMinusOne = 23380;  // the hardware path's 41 words of -1 (sub_82DAE368)
+constexpr u32 kDaoDeviceAllocAttributes = 0x24800000u;  // Direct3D_CreateDevice's free of a failed device block
 
 u32 Me2GuestCall(PPCContext &ctx, uint8_t *base, void (*fn)(PPCContext &, uint8_t *), u32 r3, u32 r4 = 0) {
   ctx.r3.u64 = r3;
@@ -1443,31 +1455,36 @@ u32 Me2GuestCall(PPCContext &ctx, uint8_t *base, void (*fn)(PPCContext &, uint8_
   return ctx.r3.u32;
 }
 
-// HRESULT Direct3D_CreateDevice(D3DPRESENT_PARAMETERS*) [sub_82A8FC18; N&B 0x8264DAC0; MGR 0x826B1CA0]
-void Me2CreateDevice(PPCContext &ctx, uint8_t *base) {
+// HRESULT Direct3D_CreateDevice(UINT Adapter, D3DDEVTYPE DeviceType, void *pUnused, DWORD BehaviorFlags,
+//     D3DPRESENT_PARAMETERS *pPresentationParameters, D3DDevice **ppReturnedDeviceInterface)
+//     [sub_82D8E8E0; N&B 0x8264DAC0; ME2 sub_82A8FC18 takes the presentation parameters alone]
+void DaoCreateDevice(PPCContext &ctx, uint8_t *base) {
   static const bool guest_code_matches = [base] {
-    for (const auto &guard : me2::kGuestCodeGuards) {
+    for (const auto &guard : dao::kGuestCodeGuards) {
       uint32_t hash = 2166136261u;
       for (uint32_t i = 0; i < guard.bytes; ++i)
         hash = (hash ^ base[guard.address + i]) * 16777619u;
       if (hash != guard.fnv32) {
-        RGPU_ERROR("ME2 XDK hook validation failed: {} at {:#010x}; expected {:08x}, got {:08x}", guard.name,
+        RGPU_ERROR("DAO XDK hook validation failed: {} at {:#010x}; expected {:08x}, got {:08x}", guard.name,
                    guard.address, guard.fnv32, hash);
-        // me2-nx-deko-tu2: this executable is recompiled from Title Update 2 (v0.0.2.1). The loaded image only matches
-        // when the runtime applied the TU2 patch, i.e. default.xexp sits beside default.xex (or in the overlay root).
-        RGPU_ERROR("This build needs Mass Effect 2 Title Update 2: put the TU's default.xexp (disc001) beside "
-                   "default.xex in the game folder (the log's 'XEX patch applied' line shows version 0.0.2.1)");
+        // DAO-NX: this executable is recompiled from Title Update 7 (v0.0.7.1). The loaded image only matches when the
+        // runtime applied the TU7 patch, i.e. default.xexp sits beside default.xex in the game folder.
+        RGPU_ERROR("This build needs Dragon Age: Origins Title Update 7: put the TU's default.xexp beside default.xex "
+                   "in the game folder (the log's 'XEX patch applied' line shows version 0.0.7.1)");
         return false;
       }
     }
-    RGPU_INFO("ME2 XDK 8955: all {} guest interface guards match", std::size(me2::kGuestCodeGuards));
+    RGPU_INFO("DAO XDK 8276: all {} guest interface guards match", std::size(dao::kGuestCodeGuards));
     return true;
   }();
   if (!guest_code_matches) {
-    ctx.r3.u64 = 0x80004005u;
+    ctx.r3.u64 = 0x80004005u;  // E_FAIL
     return;
   }
-  const u32 present_parameters = ctx.r3.u32;
+  const u32 device_type = ctx.r4.u32;
+  u32 behavior_flags = ctx.r6.u32;
+  const u32 present_parameters = ctx.r7.u32;
+  const u32 out_device = ctx.r8.u32;
   if (!records::Init()) {
     ctx.r3.u64 = kE_OUTOFMEMORY;
     return;
@@ -1476,8 +1493,20 @@ void Me2CreateDevice(PPCContext &ctx, uint8_t *base) {
     g_ring_sink = records::AllocPhysicalBlock(kRingSinkSize);
   if (!g_ring_data)
     g_ring_data = records::AllocPhysicalBlock(kRingDataSize);
+  if (!g_ring_sink || !g_ring_data) {
+    RGPU_ERROR("Direct3D_CreateDevice: guest allocation failed");
+    ctx.r3.u64 = kE_OUTOFMEMORY;
+    return;
+  }
+  if (device_type == kDeviceTypeNoHardware) {
+    RGPU_WARN("Direct3D_CreateDevice: device type 2 (no hardware), left to DAO's own code");
+    __imp__sub_82D8E8E0(ctx, base);
+    return;
+  }
+  if (out_device)
+    *GuestPtr<be_u32>(out_device) = 0u;
   const u32 fence_va = records::AllocPhysicalBlock(0x80 + 0x20);
-  if (!g_ring_sink || !g_ring_data || !fence_va) {
+  if (!fence_va) {
     RGPU_ERROR("Direct3D_CreateDevice: guest allocation failed");
     ctx.r3.u64 = kE_OUTOFMEMORY;
     return;
@@ -1485,45 +1514,40 @@ void Me2CreateDevice(PPCContext &ctx, uint8_t *base) {
   std::memset(GuestPtr<u8>(g_ring_sink), 0, kRingSinkSize);
   std::memset(GuestPtr<u8>(fence_va), 0, 0x80 + 0x20);
 
-  // As ME2's Direct3D_CreateDevice: the block from its allocator, 128-aligned, the raw address before the device.
-  const u32 raw = Me2GuestCall(ctx, base, __imp__sub_82C4B240, d3d::kDeviceAllocSize + 128, 0x24800000u);
-  if (!raw) {
+  // As DAO's Direct3D_CreateDevice: the block from D3D's allocator, then the fields every device gets.
+  const u32 device_va = Me2GuestCall(ctx, base, __imp__sub_82D8E718, d3d::kDeviceAllocSize, 128);
+  if (!device_va) {
     ctx.r3.u64 = kE_OUTOFMEMORY;
     return;
   }
-  const u32 device_va = (raw + 131) & ~127u;
-  *GuestPtr<be_u32>(device_va - 4) = raw;
-  std::memset(GuestPtr<u8>(device_va), 0, d3d::kDeviceAllocSize);
+  if (!Me2GuestCall(ctx, base, __imp__sub_82DA4790, device_va)) {
+    Me2GuestCall(ctx, base, __imp__sub_826D0100, LoadGuestU32(device_va - 4), kDaoDeviceAllocAttributes);
+    RGPU_ERROR("Direct3D_CreateDevice: the device's side buffer could not be allocated");
+    ctx.r3.u64 = kE_OUTOFMEMORY;
+    return;
+  }
   native::Device d = native::DeviceAt(device_va);
   u8 *bytes = d.bytes;
-  WriteU32(bytes, 60, 1);  // m_ReferenceCount
-  WriteU32(bytes, kDeviceOffsetGlobalQword, LoadGuestU32(kGlobalQwordVa));
-  WriteU32(bytes, kDeviceOffsetGlobalQword + 4, LoadGuestU32(kGlobalQwordVa + 4));
-  WriteU32(bytes, d3d::kDeviceOffsetCreationThreadId, Me2GuestCall(ctx, base, __imp__sub_82C47188, 0));
-  WriteU32(bytes, d3d::kDeviceOffsetIsTitleProcess, KeGetCurrentProcessType() == 2 ? 1 : 0);
-  const u32 side_buffer = Me2GuestCall(ctx, base, __imp__sub_82C4B240, kSideBufferSize, 0xB5800000u);
-  if (!side_buffer) {
-    ctx.r3.u64 = kE_OUTOFMEMORY;
-    return;
-  }
-  WriteU32(bytes, kDeviceOffsetSideBuffer, side_buffer);
-  WriteU32(bytes, d3d::kDeviceOffsetBehaviorFlags, 0x0C000001u);
+  // The original's default when no ring configuration is requested.
+  if (!(behavior_flags & 0x100) && !(behavior_flags & 0x3F000000))
+    behavior_flags |= 0x0C000000u;
+  WriteU32(bytes, d3d::kDeviceOffsetBehaviorFlags, behavior_flags);
 
-  // The hardware path (sub_82AA8A20), without the GPU.
+  // The hardware path (sub_82DA4800), without the GPU.
   RtlInitializeCriticalSection(device_va + kDeviceOffsetCriticalSection0);
   RtlInitializeCriticalSection(device_va + kDeviceOffsetCriticalSection1);
   bytes[kMe2DeviceFlags3] |= 0x04;
   WriteU32(bytes, kMe2DeviceDisplayLock, 0);
-  if (const u32 global = LoadGuestU32(kVdGlobalDeviceImportSlot))
+  if (const u32 global = LoadGuestU32(VdGlobalDeviceImportSlot()))
     *GuestPtr<be_u32>(global) = device_va;
   // Fences complete as they are written until the title device is set up; then on the render thread.
   bytes[kDeviceOffsetFlags2] |= kDeviceFlagImmediateFences;
   WriteU32(bytes, kDeviceOffsetFenceCompletion, fence_va);
   WriteU32(bytes, kMe2DeviceSwapScratch, fence_va + 0x80);
   native::RewindRing(d);
-  bool ok = Me2GuestCall(ctx, base, __imp__sub_82A8FAA0, device_va) != 0;
-  ok = ok && Me2GuestCall(ctx, base, __imp__sub_82AAAD90, device_va) != 0;
-  ok = ok && Me2GuestCall(ctx, base, __imp__sub_82A92AC0, device_va) != 0;
+  bool ok = Me2GuestCall(ctx, base, __imp__sub_82D8E768, device_va) != 0;
+  ok = ok && Me2GuestCall(ctx, base, __imp__sub_82DA6978, device_va) != 0;
+  ok = ok && Me2GuestCall(ctx, base, __imp__sub_82D95ED0, device_va) != 0;
   if (!ok) {
     RGPU_ERROR("Direct3D_CreateDevice: a hardware-path allocation failed");
     ctx.r3.u64 = kE_OUTOFMEMORY;
@@ -1531,28 +1555,29 @@ void Me2CreateDevice(PPCContext &ctx, uint8_t *base) {
   }
   for (u32 offset : {kDeviceOffsetsMinusOne[0], kDeviceOffsetsMinusOne[1]})
     WriteU32(bytes, offset, 0xFFFFFFFFu);
-  Me2GuestCall(ctx, base, __imp__sub_82AAB0E0, device_va);
-  if (present_parameters && !Me2GuestCall(ctx, base, __imp__sub_82AA85C8, device_va, present_parameters)) {
+  Me2GuestCall(ctx, base, __imp__sub_82DA5108, device_va);
+  if (present_parameters && !Me2GuestCall(ctx, base, __imp__sub_82DA42F8, device_va, present_parameters)) {
     RGPU_ERROR("Direct3D_CreateDevice: InitializePresentationParameters failed");
     ctx.r3.u64 = kE_OUTOFMEMORY;
     return;
   }
-  Me2GuestCall(ctx, base, __imp__sub_82AA82E8, device_va);
+  Me2GuestCall(ctx, base, __imp__sub_82DA4090, device_va);
   native::RewindRing(d);
   const float frequency = float(KeQueryPerformanceFrequency());
   d.SetF(kDeviceOffsetPerfFrequency, frequency);
-  // ME2 divides flt_82066FAC (1.0) by it.
+  // DAO divides flt_82000EF8 (1.0) by it.
   d.SetF(kDeviceOffsetPerfFrequency + 4, frequency > 0.0f ? 1.0f / frequency : 0.0f);
-  Me2GuestCall(ctx, base, __imp__sub_82A9B0F0, device_va, 0);
+  Me2GuestCall(ctx, base, __imp__sub_82D8D648, device_va, 0);
   if (KeGetCurrentProcessType() != 2) {
     for (u32 i = 0; i < 41; ++i)
       WriteU32(bytes, kMe2DeviceTitleMinusOne + i * 4, 0xFFFFFFFFu);
   }
   native::RewindRing(d);
   bytes[kDeviceOffsetFlags2] &= u8(~kDeviceFlagImmediateFences);
-  *GuestPtr<be_u32>(kMe2GlobalDevice) = device_va;
+  if (out_device)
+    *GuestPtr<be_u32>(out_device) = device_va;
   Video::SetGuestDevice(device_va);
-  RGPU_INFO("Guest D3D device created at {:#010x}", device_va);
+  RGPU_INFO("Guest D3D device created at {:#010x} (behavior flags {:08x})", device_va, behavior_flags);
   ctx.r3.u64 = 0;  // S_OK
 }
 
@@ -1584,19 +1609,21 @@ u32 Me2InsertCallback_hook(u32 device_va, u32 ring, u32 type, u32 callback, u32 
 
 }  // namespace
 
-BANJO_RENUT_HOOK_RAW(sub_82A8FC18) {  // Direct3D_CreateDevice [0x8264DAC0] {826B1CA0}
-  Me2CreateDevice(ctx, base);
+// DAO-NX (2026-12-28): DAO's addresses (tools/dao_d3d_map.py; ME2's in parentheses, N&B's in brackets, MGR's in braces).
+// The Swap is Renut's here too: Lazarus hooked ME2's in its game code (me2_hooks.cpp), which handed over to Renut.
+BANJO_RENUT_HOOK_RAW(sub_82D8E8E0) {  // Direct3D_CreateDevice (82A8FC18) [0x8264DAC0] {826B1CA0}
+  DaoCreateDevice(ctx, base);
 }
-BANJO_RENUT_HOOK(sub_82AA0DA0, Me2InsertCallback_hook);  // ring callback writer {D3DDevice_InsertCallback 826B5120}
-BANJO_RENUT_HOOK(sub_82AA4D00, Me2SynchronizeToPresentationInterval_hook);  // [0x8228A748] {826B28D8}
-BANJO_RENUT_HOOK(sub_82AA0BA8, KickOff_hook);  // D3D_CDevice_KickOff [0x82210AB0] {826B4DF8}
-BANJO_RENUT_HOOK(sub_82AA0950, KickOffSegment_hook);  // D3D_CDevice_KickOffSegment [0x822106C8] {826B52F0}
-BANJO_RENUT_HOOK(sub_82A9F9E8, BeginRingBig_hook);  // D3D_CDevice_BeginRingBig [0x821F8E10] {826B5030}
-BANJO_RENUT_HOOK(sub_82A9FD90, RingBufferDeviceAllocate_hook);  // D3D_RingBufferDeviceAllocate [0x8222D3E0] {826B3900}
-BANJO_RENUT_HOOK(sub_82A9FFC0, AllocateInlineData_hook);  // D3D_CDevice_AllocateInlineData [0x8222D8A0] {826B3D48}
-BANJO_RENUT_HOOK(sub_82AA0160, Me2NewSegment_hook);  // the ring segment allocator {826B3E30}
-BANJO_RENUT_HOOK(sub_82AA1168, D3DDevice_SetRingBufferParameters_hook);  // [0x82656F28] {826B5178}
-BANJO_RENUT_HOOK_SHARED(sub_82AA5238, D3DDevice_Swap_hook);  // D3DDevice_Swap [0x82287590] {826B2D98}
-BANJO_RENUT_HOOK(sub_82AA0CA8, BlockOnFence_hook);  // D3D_CDevice_BlockOnFence [0x8228F558] {826B3B30}
-BANJO_RENUT_HOOK(sub_82A8F9C8, CBlocker_Check_hook);  // D3D_CBlocker_Check [0x8264D868] {826B1510}
-BANJO_RENUT_HOOK(sub_82AA10D8, IsFencePending_hook);  // D3DDevice_IsFencePending [0x8228F650] {826B4F38}
+BANJO_RENUT_HOOK(sub_82DA2168, Me2InsertCallback_hook);  // ring callback writer (82AA0DA0) {D3DDevice_InsertCallback 826B5120}
+BANJO_RENUT_HOOK(sub_82D9E350, Me2SynchronizeToPresentationInterval_hook);  // (82AA4D00) [0x8228A748] {826B28D8}
+BANJO_RENUT_HOOK(sub_82DA2530, KickOff_hook);  // D3D_CDevice_KickOff (82AA0BA8) [0x82210AB0] {826B4DF8}
+BANJO_RENUT_HOOK(sub_82DA23A8, KickOffSegment_hook);  // D3D_CDevice_KickOffSegment (82AA0950) [0x822106C8] {826B52F0}
+BANJO_RENUT_HOOK(sub_82DA2760, BeginRingBig_hook);  // D3D_CDevice_BeginRingBig (82A9F9E8) [0x821F8E10] {826B5030}
+BANJO_RENUT_HOOK(sub_82DA13D8, RingBufferDeviceAllocate_hook);  // D3D_RingBufferDeviceAllocate (82A9FD90) [0x8222D3E0] {826B3900}
+BANJO_RENUT_HOOK(sub_82DA1608, AllocateInlineData_hook);  // D3D_CDevice_AllocateInlineData (82A9FFC0) [0x8222D8A0] {826B3D48}
+BANJO_RENUT_HOOK(sub_82DA1A68, Me2NewSegment_hook);  // the ring segment allocator (82AA0160) {826B3E30}
+BANJO_RENUT_HOOK(sub_82DA28A8, D3DDevice_SetRingBufferParameters_hook);  // (82AA1168) [0x82656F28] {826B5178}
+BANJO_RENUT_HOOK(sub_82D9E780, D3DDevice_Swap_hook);  // D3DDevice_Swap (82AA5238) [0x82287590] {826B2D98}
+BANJO_RENUT_HOOK(sub_82DA16F0, BlockOnFence_hook);  // D3D_CDevice_BlockOnFence (82AA0CA8) [0x8228F558] {826B3B30}
+BANJO_RENUT_HOOK(sub_82D8E218, CBlocker_Check_hook);  // D3D_CBlocker_Check (82A8F9C8) [0x8264D868] {826B1510}
+BANJO_RENUT_HOOK(sub_82DA2668, IsFencePending_hook);  // D3DDevice_IsFencePending (82AA10D8) [0x8228F650] {826B4F38}
