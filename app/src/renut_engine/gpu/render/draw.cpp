@@ -89,6 +89,10 @@ REXCVAR_DEFINE_INT32(banjo_renut_diag_draw_log_s, 0, "Banjo/Renut",
 REXCVAR_DEFINE_BOOL(dao_diag_raster_cycle, false, "DAO/Diagnostics",
                     "L+R+Minus steps the raster mode: as set, colour depth ALWAYS, no culling, no depth and no culling")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_BOOL(dao_diag_draw_log_trace, false, "DAO/Diagnostics",
+                    "banjo_renut_diag_draw_log_s: log the draws of the frames banjo_renut_diag_resolve_trace traces, "
+                    "with their targets, viewport, vertex inputs and first vertex shader constants")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_INT32(dao_diag_draw_log_every_s, 0, "DAO/Diagnostics",
                      "banjo_renut_diag_draw_log_s: log one frame's draws again every this many seconds (0: once)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
@@ -4964,10 +4968,47 @@ bool DrawsWithoutPixelShader(const GuestDevice &device, const Targets &t, const 
 // banjo-nx (2026-10-18, matching RenderDoc captures of Ryujinx to the game's shaders): banjo_renut_diag_draw_log_s
 // seconds after the first draw, every draw of the next two frames: its shaders, counts, target and state, in order.
 void DrawLog(const DrawCall &call, const Geometry &geometry, const ShaderRecord *vs, const ShaderRecord *ps,
-             const Targets &targets, const PipelineKey &key, const SharedConstants &sc, u32 export_count) {
+             const Targets &targets, const PipelineKey &key, const SharedConstants &sc, u32 export_count,
+             const d3d::Device &dev) {
   static const int32_t at = REXCVAR_GET(banjo_renut_diag_draw_log_s);
   if (at <= 0)
     return;
+  // DAO-NX (2026-12-28, dao_diag_draw_log_trace): the frames banjo_renut_diag_resolve_trace traces, so the draws and
+  // the trace's target changes, clears and resolves come in one order; with each draw its targets' addresses, the
+  // viewport, the vertex inputs and the first vertex shader constants.
+  static const bool with_trace = REXCVAR_GET(dao_diag_draw_log_trace);
+  if (with_trace) {
+    if (!banjo::renut_gpu::ResolveTraceOn())
+      return;
+    const HostSurface *c0 = targets.color_count ? targets.colors[0] : nullptr;
+    const HostSurface *c1 = targets.color_count > 1 ? targets.colors[1] : nullptr;
+    std::string fetches;
+    for (u32 i = 0; i < 16; ++i)
+      if (sc.bound_fetch[i][2] || sc.bound_fetch[i][3])
+        fetches += fmt::format(" {}:{}/{}/{}/{:X}", i, sc.bound_fetch[i][0], sc.bound_fetch[i][1], sc.bound_fetch[i][2],
+                               sc.bound_fetch[i][3]);
+    u32 zero = 0;
+    for (u32 r = 0; r < 64; ++r) {
+      bool all = true;
+      for (u32 c = 0; c < 4; ++c)
+        all &= float(dev.m_Constants.VertexShaderF[r][c]) == 0.0f;
+      zero += all;
+    }
+    const auto c = [&](u32 r, u32 i) { return float(dev.m_Constants.VertexShaderF[r][i]); };
+    RGPU_INFO("[drawlog] draw: vs {:016X} ps {:016X} prim {} {} {} base {} target {:08X}{}{} ({}x{} fmt {} x{}) depth "
+              "{:08X} dc {:08X} blend {:08X} mask {:X} cull {} viewport {}x{} origin {},{} | fetch{} | vs c0 {:.3g} "
+              "{:.3g} {:.3g} {:.3g} c1 {:.3g} {:.3g} {:.3g} {:.3g} c2 {:.3g} {:.3g} {:.3g} {:.3g} c3 {:.3g} {:.3g} "
+              "{:.3g} {:.3g}; {} of c0-c63 zero",
+              vs ? vs->hash : 0, ps ? ps->hash : 0, call.primitive, geometry.indexed ? "indices" : "vertices",
+              geometry.indexed ? geometry.index_count : geometry.vertex_count, call.base_vertex,
+              c0 ? c0->guest_va : 0, c1 ? "+" : "", c1 ? fmt::format("{:08X}", c1->guest_va) : std::string(),
+              c0 ? c0->width : 0, c0 ? c0->height : 0, c0 ? int(c0->format) : -1, targets.color_count,
+              targets.depth ? targets.depth->guest_va : 0, key.depth_control, key.blend_control[0], key.color_mask,
+              key.mode_control & 3, sc.viewport_size[0], sc.viewport_size[1], sc.pixel_origin[0], sc.pixel_origin[1],
+              fetches, c(0, 0), c(0, 1), c(0, 2), c(0, 3), c(1, 0), c(1, 1), c(1, 2), c(1, 3), c(2, 0), c(2, 1),
+              c(2, 2), c(2, 3), c(3, 0), c(3, 1), c(3, 2), c(3, 3), zero);
+    return;
+  }
   static const auto start = std::chrono::steady_clock::now();
   static uint64_t first_frame = 0;
   static uint32_t ordinal = 0;
@@ -6196,7 +6237,7 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
   static const bool draw_log = !REXCVAR_GET(sa2_renut_lean_diagnostics) ||
                                REXCVAR_GET(banjo_renut_diag_draw_log_s) > 0;
   if (draw_log)
-    DrawLog(call, geometry, vs, ps, targets, key, sc, export_count);
+    DrawLog(call, geometry, vs, ps, targets, key, sc, export_count, dev);
   // me2-nx-deko (me2_renut_diag_skip_ps): the listed pixel shaders' draws are left out.
   static const std::vector<uint64_t> skip_ps = [] {
     std::vector<uint64_t> out;
