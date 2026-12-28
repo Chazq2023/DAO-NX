@@ -2658,11 +2658,19 @@ void ShaderRecompiler::recompile(const uint8_t* shaderData, const std::string_vi
             // sparkles have only that); usually both, 6. With neither the register byte is
             // meaningless (0). With bit 2 alone it can also be 0 when r0 is an interpolator,
             // which the printed check above skips.
-            if (isPixelShader && interpolatorCount == 0 && i < 16)
+            // DAO-NX (2026-12-28, run 15): the pixel parameters before the no-interpolator fallback below. DAO's EDRAM
+            // reload (ps 56025D01573147B6, after the two-tile scene resolve) has no interpolators and reads the pixel
+            // position from r0 (abs(r0.xy), the sign being the face); as iTexCoord0 (the vertex shader's 0, 0) every
+            // pixel copied the scene's top-left texel, and the whole 3D scene came out black. With no interpolators,
+            // r0 with only the point sprite bit stays the register-linked TEXCOORD0 as before (ambiguous, see above).
+            const uint32_t paramGenRegister = (shader->fieldC >> 8) & 0xFF;
+            const bool paramGen = isPixelShader && (shader->fieldC & 0x6) != 0 && i == paramGenRegister &&
+                                  (interpolatorCount != 0 || (shader->fieldC & 0x2) != 0 || paramGenRegister != 0);
+            if (isPixelShader && interpolatorCount == 0 && i < 16 && !paramGen)
             {
                 println("iTexCoord{};", i);
             }
-            else if (isPixelShader && (shader->fieldC & 0x6) != 0 && i == ((shader->fieldC >> 8) & 0xFF))
+            else if (paramGen)
             {
                 // xy the pixel position (x negated on back faces), zw the point sprite coordinate.
                 // The position is in guest pixels: the host targets are g_ResolutionScale times

@@ -34,6 +34,18 @@
 
 // me2-nx-deko (2026-10-27): with the final pass at a finer scale than the scene (me2_renut_ui_height_*), its tonemap
 // reads the HDR scene through FSR 1 EASU instead of stretching it bilinearly.
+// DAO-NX (2026-12-28, phase 6): some tiled textures are hashed whole at each check, not by SampleHash's ends and
+// eight 64-byte spans. DAO's menu text came out as noise (runs 11-12): its Scaleform glyph cache (1024x1024 k_8,
+// tiled) is filled by the CPU a glyph at a time, a few hundred bytes between the spans, so the copy uploaded first
+// stayed. DAO's generated code does not mark the store cards (tools/store_cards.py has not run on it), so the cards
+// cannot tell which textures were written; instead:
+//  - with the cards on, every tiled texture they show written;
+//  - without them, every k_8 texture (the glyph cache's format), and a tiled texture once seen changing after its
+//    upload, until kWholeQuietChecks checks in a row find it unchanged (streamed textures go back to SampleHash).
+REXCVAR_DEFINE_BOOL(dao_renut_tiled_whole_hash, true, "DAO/Renderer",
+                    "Tiled textures the CPU writes after their upload (k_8 ones, and any seen changing) are hashed "
+                    "whole, so a small write between SampleHash's spans is uploaded")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(me2_renut_ui_fsr, true, "ME2/Renderer",
                     "With the final pass (tonemap, HUD) finer than the scene (me2_renut_ui_height_*): upscale the scene "
                     "for it with AMD FSR 1 EASU instead of a bilinear stretch. Read at start")
@@ -1973,7 +1985,29 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
       RefreshLinearLocked(t, fetch);
     } else {
       const uint64_t t0 = NowUs();  // me2-nx-deko (2026-10-31): the upload work, timed
-      const uint64_t hash = CheckedHash(fetch, t, true);  // banjo-nx (2026-10-19, render-thread proposal 1)
+      // DAO-NX (2026-12-28): dao_renut_tiled_whole_hash (see the cvar).
+      static const bool whole_hash = REXCVAR_GET(dao_renut_tiled_whole_hash);
+      static const bool cards = banjo::renut_gpu::StoreCardsOn();
+      constexpr uint32_t kWholeQuietChecks = 900;
+      constexpr uint32_t kFormat8 = 2;  // xenos k_8
+      const bool format_whole = u32(fetch.Format()) == kFormat8;
+      const bool whole = whole_hash && (cards || t.whole_checks || format_whole);
+      const uint64_t hash = CheckedHash(fetch, t, !whole);  // banjo-nx (2026-10-19, render-thread proposal 1)
+      bool back_to_sampled = false;
+      if (whole_hash && !cards && t.uploaded) {
+        if (hash != t.content_hash) {
+          if (!t.whole_checks) {
+            static uint32_t logged = 0;
+            if (logged++ < 40)
+              RGPU_INFO("[tex-change] frame {}: tiled texture {:08X} ({}x{} format {}) changed after its upload: "
+                        "hashed whole from now on", g_frame, texture_va, t.width, t.height, u32(fetch.Format()));
+          }
+          t.whole_checks = true;
+          t.whole_quiet = 0;
+        } else if (t.whole_checks && !format_whole && ++t.whole_quiet >= kWholeQuietChecks) {
+          back_to_sampled = true;  // after the compare below: content_hash becomes the SampleHash of these bytes
+        }
+      }
       bool worked = false;
       if (!t.uploaded || hash != t.content_hash) {
         worked = true;
@@ -2005,6 +2039,11 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
         }
       }
       if (worked) NoteWork(NowUs() - t0);
+      if (back_to_sampled) {
+        t.whole_checks = false;
+        t.whole_quiet = 0;
+        t.content_hash = SampleHash(fetch, t);
+      }
     }
     // banjo-nx (2026-10-19, the colour flash): a texture neither a resolve nor an upload filled is sampled with what
     // its new image's memory held (deko3d does not clear it).
@@ -2103,6 +2142,8 @@ HostTexture *GetResolveTextureLocked(u32 texture_va, plume::RenderFormat format,
   TextureFetch fetch;
   return ResolveTarget(texture_va, format, scale, header_format, false, fetch);
 }
+
+HostTexture *DepthWordsSourceLocked(const TextureFetch &fetch) { return DepthWordsSource(fetch); }
 
 HostTexture *GetDepthResolveTextureLocked(u32 texture_va, RenderScale scale,
                                           const d3d::TextureFetchConstant *header_format) {

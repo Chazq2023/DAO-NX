@@ -490,6 +490,9 @@ REXCVAR_DEFINE_BOOL(banjo_renut_diag_resolve_trace, false, "Banjo/Diagnostics",
                     "Renut's renderer, a measurement (package 28): one frame every 30 s, every resolve (source and "
                     "destination), clear, change of render targets (with its draws) and first sample of a resolved "
                     "texture, as \"[trace]\" lines");
+// DAO-NX (2026-12-28): the trace's spacing, which was 30 s (DAO's main menu: a frame within 10 s of reaching it).
+REXCVAR_DEFINE_INT32(banjo_renut_diag_resolve_trace_s, 30, "Banjo/Diagnostics",
+                     "banjo_renut_diag_resolve_trace: seconds between two traced frames");
 REXCVAR_DEFINE_INT32(banjo_renut_diag_build_delay_ms, 0, "Banjo/Diagnostics",
                      "Renut's renderer, a test (package 27c): every pipeline build waits this long first, on whichever "
                      "thread builds it, so the PC compiles as slowly as the console (the one-frame flashes seen there "
@@ -1320,7 +1323,7 @@ void ResolveTraceFrameStart() {
     g_trace_frame.store(false, std::memory_order_relaxed);
     REXLOG_INFO("[trace] frame end");
   } else if (g_trace_last == std::chrono::steady_clock::time_point{} ||
-             now - g_trace_last >= std::chrono::seconds(30)) {
+             now - g_trace_last >= std::chrono::seconds(std::max(1, REXCVAR_GET(banjo_renut_diag_resolve_trace_s)))) {
     g_trace_last = now;
     g_trace_frame.store(true, std::memory_order_relaxed);
     REXLOG_INFO("[trace] frame start");

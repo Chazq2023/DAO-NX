@@ -1707,3 +1707,28 @@ BANJO_RENUT_HOOK_RAW(sub_82D8F860) {
   });
   __imp__sub_82D8F860(ctx, base);
 }
+
+// ---------------------------------------------------------------------------
+// DAO-NX (2026-12-28, phase 6): occlusion queries
+// ---------------------------------------------------------------------------
+// HRESULT IDirect3DQuery9::GetData(D3DQuery*, void* pData, DWORD size, DWORD flags) [sub_82D90D28; ME2 sub_82A906E0].
+// An occlusion query (type word +4 = 9) is done once the GPU has written its ZPASS sample counts over the
+// 0xFFFFFEED D3D leaves in them. Renut's renderer never runs the guest's command buffers, so nothing writes them
+// and DAO polled forever: New Game froze at character creation (run 11: Eclipse::Update at 100 % in sub_8269E8B8's
+// GetData loop). As ME2's port did first (Lazarus me2_hooks.cpp, 2026-10-25), every occlusion query answers
+// "visible" (a large count) with S_OK, so the picture can lose culling but never an object. Other query types keep
+// DAO's own GetData.
+BANJO_RENUT_HOOK_RAW(sub_82D90D28) {
+  const u32 query = ctx.r3.u32, out = ctx.r4.u32, size = ctx.r5.u32;
+  if (query && __builtin_bswap32(*reinterpret_cast<const uint32_t*>(base + query + 4)) == 9) {
+    constexpr uint32_t kVisible = 0x100000u;  // Lazarus me2_occlusion.cpp kVisible
+    if (out && size >= 4) *reinterpret_cast<uint32_t*>(base + out) = __builtin_bswap32(kVisible);
+    static std::atomic<uint32_t> answered{0};
+    if (answered.fetch_add(1, std::memory_order_relaxed) == 0)
+      RGPU_INFO("[occlusion] DAO's occlusion queries are answered visible ({} samples) by the GetData hook",
+                kVisible);
+    ctx.r3.u64 = 0;  // S_OK
+    return;
+  }
+  __imp__sub_82D90D28(ctx, base);
+}

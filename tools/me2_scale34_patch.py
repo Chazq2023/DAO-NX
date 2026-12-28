@@ -1,6 +1,7 @@
-"""me2_scale34_patch.py LIST: (LIST = the conversion GLSL files containing ">> 26u) & 7u", one per line) the deko3d GLSL of the shaders that read the render-scale code (bits 26-28 of a descriptor word):
+"""me2_scale34_patch.py LIST [CONV]: (LIST = the conversion GLSL files containing ">> 26u) & 7u", one per line) the deko3d GLSL of the shaders that read the render-scale code (bits 26-28 of a descriptor word):
 code 4 = 3/4 (540p) instead of 3x (2160p, never used on the Switch). Backs up glsl + dksh, patches, recompiles the
-default variant's DKSH with uam (as tools/deko3d_shaders.py does)."""
+default variant's DKSH with uam (as tools/deko3d_shaders.py does).
+DAO-NX: CONV, the conversion folder (glsl/, dksh/), defaults to ME2's; the backup goes beside it."""
 import os
 import re
 import shutil
@@ -8,9 +9,9 @@ import subprocess
 import sys
 
 ROOT = __import__('os').path.dirname(__import__('os').path.dirname(__import__('os').path.abspath(__file__)))
-CONV = ROOT + '/out/me2-deko-shaders/conversion'
-UAM = ROOT + '/out/deko3d_tools/uam-build/uam.exe'
-BACKUP = ROOT + '/out/me2-deko-shaders/scale34_backup'
+CONV = sys.argv[2] if len(sys.argv) > 2 else ROOT + '/out/me2-deko-shaders/conversion'
+UAM = ROOT + '/out/deko3d_tools/uam-build/uam' + ('.exe' if os.name == 'nt' else '')
+BACKUP = (os.path.dirname(os.path.abspath(CONV)) + '/scale34_backup') if len(sys.argv) > 2 else ROOT + '/out/me2-deko-shaders/scale34_backup'
 PAT = re.compile(r'\((_\d+) == 4u\) \? 3\.0 :')
 
 names = [os.path.basename(l.strip()) for l in open(sys.argv[1]) if l.strip()]
