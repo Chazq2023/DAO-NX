@@ -210,6 +210,7 @@ struct VideoState {
   std::unique_ptr<plume::RenderShader> fxaa_ps;  // me2-nx-deko (2026-10-27): me2_renut_fxaa
   std::unique_ptr<plume::RenderPipeline> fxaa_pipeline;
   std::unique_ptr<plume::RenderShader> fsr_rcas_ps;  // DAO-NX (2026-12-28): renut_fsr_sharpness
+  std::unique_ptr<plume::RenderShader> bicubic_ps;  // DAO-NX (2026-12-28): me2_renut_ui_upscale 2
   std::unordered_map<uint32_t, std::unique_ptr<plume::RenderPipeline>> resolve_copy_pipelines;  // by format
   // DAO-NX (2026-12-28, dao_renut_edram_depth_reload): draw.cpp EdramDepthReloadLocked, pipelines by depth format.
   std::unique_ptr<plume::RenderShader> depth_restore_ps;
