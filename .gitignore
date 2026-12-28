@@ -95,3 +95,6 @@ __pycache__/
 
 # --- Downloaded installers ---
 *.pkg
+
+# --- Written by tools/mac/build_switch.sh at every build ---
+/app/dao_src/dao_build_stamp.h

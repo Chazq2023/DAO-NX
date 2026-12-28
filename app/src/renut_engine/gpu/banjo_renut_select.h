@@ -27,6 +27,23 @@ inline bool Active() {
 
 }  // namespace banjo::renut_gpu
 
+// DAO-NX (2026-12-28): RENUT_GAME_HOOKS = 0 builds the renderer without taking over any guest function. Every hook
+// address in app/src/renut_engine is Mass Effect 2's (TU2); in Dragon Age: Origins those addresses hold unrelated
+// functions or none, so a hook there would replace DAO code. With 0, BANJO_RENUT_HOOK and BANJO_RENUT_HOOK_RAW only
+// declare the original (never referenced, so nothing links against it) and a raw hook's body becomes an unused inline
+// function the compiler drops. The _SHARED forms define renut_native_* helpers, never a guest function, and stay as
+// they are. Set it to 1 once the hooks point at DAO's own Direct3D (docs/plan.md, phase 5).
+#ifndef RENUT_GAME_HOOKS
+#define RENUT_GAME_HOOKS 1
+#endif
+
+#if !RENUT_GAME_HOOKS
+#define BANJO_RENUT_HOOK(subroutine, function) REX_EXTERN(__imp__##subroutine)
+#define BANJO_RENUT_HOOK_RAW(subroutine)                                               \
+  REX_EXTERN(__imp__##subroutine);                                                     \
+  [[maybe_unused]] static inline void banjo_renut_raw_##subroutine(                    \
+      [[maybe_unused]] PPCContext& __restrict ctx, [[maybe_unused]] uint8_t* base)
+#else
 // Renut's hook at an address banjo-nx does not hook.
 #define BANJO_RENUT_HOOK(subroutine, function)                                         \
   REX_EXTERN(__imp__##subroutine);                                                     \
@@ -36,12 +53,6 @@ inline bool Active() {
       return;                                                                          \
     }                                                                                  \
     __imp__##subroutine(ctx, base);                                                    \
-  }
-
-// Renut's hook at an address banjo-nx hooks too: its side only, for banjo-nx's hook to call.
-#define BANJO_RENUT_HOOK_SHARED(subroutine, function)                                  \
-  extern "C" void renut_native_##subroutine(PPCContext& ctx, uint8_t* base) {          \
-    ::rex::ppc::HostToGuestFunction<function>(ctx, base);                              \
   }
 
 // Renut's raw hooks (the body follows the macro, as after REX_HOOK_RAW).
@@ -56,6 +67,14 @@ inline bool Active() {
     __imp__##subroutine(ctx, base);                                                    \
   }                                                                                    \
   static void banjo_renut_raw_##subroutine([[maybe_unused]] PPCContext& __restrict ctx, uint8_t* base)
+#endif  // RENUT_GAME_HOOKS
+
+// Renut's hook at an address banjo-nx hooks too: its side only, for banjo-nx's hook to call. Defined in both modes: it
+// is a renut_native_* helper, never a guest function.
+#define BANJO_RENUT_HOOK_SHARED(subroutine, function)                                  \
+  extern "C" void renut_native_##subroutine(PPCContext& ctx, uint8_t* base) {          \
+    ::rex::ppc::HostToGuestFunction<function>(ctx, base);                              \
+  }
 
 #define BANJO_RENUT_HOOK_RAW_SHARED(subroutine) \
   extern "C" void renut_native_##subroutine([[maybe_unused]] PPCContext& __restrict ctx, uint8_t* base)

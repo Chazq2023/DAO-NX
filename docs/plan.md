@@ -58,7 +58,12 @@ Lazarus is GPL-3.0: the imported tree keeps its LICENSE, THIRD_PARTY_NOTICES and
 - **Target: Title Update 7.** Our disc (media `186A1115`) + TU7's `default.xexp` (delta patch 0.0.0.1 → 0.0.7.1,
   image grows to 20,971,520 bytes) + 28 data files under `packages/core/patch/`. The TU zip carries one package per
   media ID; ours is `TU_12K2260_0000004000000.00000000001O1`.
-- **No DLC for now.**
+- **No DLC for now.** End goal (user, 2026-12-28): the **Ultimate Edition's disc 2** (Awakening and the DLC) is part
+  of the final build, so all of it can be played. The discs are **this Origins disc (media `186A1115`) + Ultimate
+  Edition disc 2**: the program stays this disc's `default.xex` + TU7, so the codegen does not change. The Origins
+  disc comes first; disc 2's layout (installed content packages, or a program of its own for Awakening) is still to
+  be looked at. The SDK already mounts DLC packages
+  (Lazarus mounted ME2's 23), which is the likely route.
 - **Build on this Mac** (Intel, macOS 15.1). Free space after clearing Docker images: ~35 GB.
 
 ## macOS toolchain
@@ -100,6 +105,34 @@ passing `-nostdinc++ -isystem <SDK>/usr/include/c++/v1` fixes it.
     analyser gave the rethrow block to the parent function, so the funclet's copy ends in a `REX_FATAL`. Only
     reached if a constructor throws mid-loop; it fails loudly with its address if it ever happens.
 - 2026-12-28: devkitPro installed (devkitA64 gcc 16.2.0, libnx, deko3d, uam, switch-portlibs).
+- 2026-12-28, branch `app-build-dao`, **milestone 1: an NRO that boots and logs.**
+  - `app/dao_src/`: DAO's entry point (`dao_main.cpp`: app name `dao`, so `dao.toml` / `dao.log`; the shader
+    preparation screen before the guest starts), Switch saves (`dao_switch_save.cpp`, forwarder title ID
+    `0144414F4E580000`), stubs. `app/me2_src` is no longer built (kept for reference until DAO has its own versions).
+  - Renut builds with **`DAO_RENUT_GAME_HOOKS=OFF`**: its 290 hook sites are all ME2 (TU2) addresses, which in DAO
+    hold unrelated functions; `banjo_renut_select.h` then declares the originals but overrides nothing. The renderer
+    itself (deko3d, overlay, presenter) still starts. The game is expected to stop at its first GPU fence.
+  - macOS build chain: `tools/mac/build_deko_tools.sh` (host SPIRV-Cross + uam for the renderer's own shaders),
+    `python3 tools/fetch_app_thirdparty.py`, `bash tools/mac/build_switch.sh` (`DEV=1` default: no LTO; output
+    `out/sd/switch/dao-nx/dao.nro`, ELF kept in `out/deployments/<sha>/`).
+  - The NRO uses libnx's default icon: never the game's artwork in the repository.
+  - **First NRO built** (2026-12-28, `out/sd/switch/dao-nx/dao.nro`, 74 MB, developer build, no LTO): all 519
+    generated files compiled with devkitA64 and the link had no undefined symbols. The first full compile took about
+    1.5 h on the i7-9750H (JOBS=6); a rebuild after an app change takes under a minute. Fixed on the way: the
+    renderer's host shaders used Linux's `dxc` (now `dxc-macos` on macOS, `gpu.cmake`), and the build had no game
+    shader table yet (`build_switch.sh` writes an empty one, layout 7, until the shader pipeline exists).
+  - **Not yet run.** Next session: find where the runtime looks for the game on the Switch (the SD layout), extract
+    the whole disc + TU7 into it, run in Ryujinx or on the console (full memory: hold R while starting a game), and
+    read `dao.log` to see how far the game gets before it stops at its first GPU fence.
+
+## Next steps
+
+1. Milestone 1 test run (above), then merge `app-build-dao` into `main`.
+2. Look inside `shaders.erf` and a `.gpu.rim`: compiled shader code on disc, or HLSL compiled at run time? This
+   decides how much of the shader pipeline (phase 6) can be done before the renderer works.
+3. Phase 5: DAO's 35 Direct3D functions and device layout (adapt `tools/me2_renut_hooks.py`), then the 290 hook sites.
+4. Phase 6: ERF/RIM reader, shader collection and conversion on the computer.
+5. Later: Ultimate Edition disc 2 (Awakening + DLC).
 
 ## Open questions
 
