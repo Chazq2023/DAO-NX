@@ -1,0 +1,19 @@
+# Dragon Age: Origins (TU7, 0.0.7.1) - ReXGlue codegen overrides.
+#
+# Entries are added as codegen and runtime runs surface them:
+#   [functions]       - entry points static discovery missed
+#   [[switch_tables]] - jump tables it could not resolve
+#   [[midasm_hook]]   - game patches
+
+[functions]
+
+# Codegen pass 1 (2026-12-28): five branch targets outside every discovered function.
+# Three were the shared "li r3,0; blr" exit inside a type switch whose real entry static discovery missed; the
+# entries below are the first instruction after the previous function's tail branch, each referenced by a vtable.
+"0x82ACB7D0" = { name = "sub_82ACB7D0" }  # contains 0x82ACB844 (b from 0x82ACB854); ptr in .rdata @ 820AC758
+"0x82AE5400" = { name = "sub_82AE5400" }  # contains 0x82AE5468 (b from 0x82AE5478); ptr in .rdata @ 820AD1A0
+"0x82AE5518" = { name = "sub_82AE5518" }  # contains 0x82AE5580 (b from 0x82AE5590); ptr in .rdata @ 820AD210
+# A this-adjustor thunk (addi r3,r3,8; b 0x8301D610), tail-branched from the thunk after it; ptr in .rdata @ 8211FBB0.
+"0x8301ED08" = { name = "sub_8301ED08" }  # b from 0x8301ED14
+# A leaf after sub_83038xxx's tail branch, reached only by a tail call.
+"0x83038388" = { name = "sub_83038388" }  # b from 0x830276A4
