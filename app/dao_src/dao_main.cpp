@@ -38,6 +38,7 @@
 #include "renut_engine/gpu/banjo_renut_capture.h"
 #include "renut_engine/gpu/banjo_renut_select.h"
 #include "renut_engine/gpu/banjo_renut_tuning.h"
+#include "renut_engine/gpu/guest/guest_records.h"
 #include "renut_engine/gpu/overlay/app_integration.h"
 #include "sa2_capture.h"
 #if REX_PLATFORM_SWITCH
@@ -183,6 +184,17 @@ class DaoApp : public rex::ReXApp {
     }
   }
 
+  // DAO-NX (2026-12-28, phase 5): the guest physical memory Renut's hooks use (the record heap 8 MB, the ring sink 4 MB
+  // and its inline data 1 MB, the Begin*Vertices scratch 4 + 1 MB, the fence block), reserved before the game starts:
+  // DAO takes all the physical memory it finds free but 6 MB at start-up (guest_records.h, ReserveArena). The game's
+  // pool is then 20 MB smaller; the runtime gives the title the whole 512 MB less what is in use, ~30 MB more than a
+  // console's title had.
+  static constexpr uint32_t kRendererGuestArena = 20u << 20;
+  static void ReserveRendererGuestMemory() {
+    if (RENUT_GAME_HOOKS && banjo::renut_gpu::Active())
+      renut::gpu::records::ReserveArena(kRendererGuestArena);
+  }
+
 #if REX_PLATFORM_SWITCH
   void OnCreateDialogs(rex::ui::ImGuiDrawer* drawer) override {
     if (banjo::renut_gpu::Active() && REXCVAR_GET(dao_startup_prewarm) && !REXCVAR_GET(dao_startup_prewarm_background))
@@ -192,6 +204,7 @@ class DaoApp : public rex::ReXApp {
   // The guest starts once every shader is prepared; the preparation runs on its own thread (the UI thread keeps
   // drawing the screen), and its end does not depend on drawing.
   void LaunchModule() override {
+    ReserveRendererGuestMemory();
     if (!prewarm_dialog_) {
       if (banjo::renut_gpu::Active() && REXCVAR_GET(dao_startup_prewarm) &&
           REXCVAR_GET(dao_startup_prewarm_background)) {
@@ -239,6 +252,11 @@ class DaoApp : public rex::ReXApp {
     closing_ = true;
     prewarm_stop_.store(true, std::memory_order_release);
     return true;
+  }
+#else
+  void LaunchModule() override {
+    ReserveRendererGuestMemory();
+    ReXApp::LaunchModule();
   }
 #endif
 
