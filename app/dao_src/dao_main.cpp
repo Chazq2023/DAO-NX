@@ -163,7 +163,13 @@ class DaoApp : public rex::ReXApp {
            // samples in rex_profile.log (run 11 found the occlusion-query freeze by them).
            "banjo_renut_diag_draw_log_s = 45\ndao_diag_draw_log_trace = true\n"
            "banjo_renut_diag_resolve_trace = true\nbanjo_renut_diag_resolve_trace_s = 30\n"
-           "switch_profile_stacks = true\n";
+           "switch_profile_stacks = true\n"
+           // Run 15: the meshes are drawn into DAO's 2x scene target, the only 2x target ME2's renderer was never
+           // given (ME2 draws none), and its two-tile resolve was the deko3d 2D engine's blit of a multisampled image.
+           // The game's 2x targets drawn single-sample here (also less GPU time at 360p). L+R+Minus toggles
+           // dao_diag_keep_resolve: the scene texture as the two tile resolves left it, for the rest of the frame.
+           "me2_renut_no_game_msaa = true\n"
+           "input_diag_cycle_shortcut = true\ndao_diag_keep_resolve = \"A17D5090:2\"\n";
   }
 
   void OnPostInitLogging() override {

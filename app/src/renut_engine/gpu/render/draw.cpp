@@ -97,6 +97,15 @@ REXCVAR_DEFINE_INT32(dao_diag_draw_log_every_s, 0, "DAO/Diagnostics",
                      "banjo_renut_diag_draw_log_s: log one frame's draws again every this many seconds (0: once)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 extern "C" std::atomic<uint32_t> g_rex_diag_cycle;  // sdk/src/input/switch/switch_input_driver.cpp
+// DAO-NX (2026-12-28, run 15): run 14 traced the meshes into the 2x scene target, resolved in two tiles into the scene
+// texture (A17D5090), reloaded into the 1x target with the particles drawn over them, then resolved into the same texture
+// again for the post passes and the final pass. "VA:N": after the first N resolves into texture VA in a frame, the rest
+// are not done while L+R+Minus has been pressed an odd number of times (those that clear after still are), so the final
+// pass shows the scene as the first N left it: with the meshes, the reload or the passes after lose them; without, they
+// were drawn black or the resolve lost them.
+REXCVAR_DEFINE_STRING(dao_diag_keep_resolve, "", "DAO/Diagnostics",
+                      "\"VA:N\": with L+R+Minus pressed an odd number of times, resolves into texture VA after its "
+                      "first N of a frame are left out, so later passes sample what the first N wrote");
 REXCVAR_DEFINE_INT32(mgr_renut_diag_raster_override, 0, "MGR/Diagnostics",
                     "Diagnostic only: 1 no depth, 2 no culling, 4 no stencil, 8 skip prepasses, 16 clear depth before colour, 32 colour depth func always, 64 depth-only func always")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
@@ -7677,6 +7686,46 @@ std::shared_ptr<const OcclusionDepthGrid> OcclusionDepthLatest() {
   return g_occlusion_depth_latest;
 }
 
+namespace {
+// DAO-NX (2026-12-28, dao_diag_keep_resolve): true for a resolve to leave out (see the cvar).
+bool DiagKeepResolveSkip(u32 dest_texture_va, u32 flags) {
+  struct Config {
+    u32 va = 0;
+    u32 keep = 0;
+  };
+  static const Config config = [] {
+    Config c;
+    const std::string text = REXCVAR_GET(dao_diag_keep_resolve);
+    if (text.empty())
+      return c;
+    char *end = nullptr;
+    c.va = u32(std::strtoul(text.c_str(), &end, 16));
+    c.keep = end && *end == ':' ? u32(std::strtoul(end + 1, nullptr, 10)) : 1u;
+    RGPU_INFO("[diag-keep] resolves into {:08X} after the first {} of a frame are left out while L+R+Minus has been "
+              "pressed an odd number of times", c.va, c.keep);
+    return c;
+  }();
+  if (!config.va || dest_texture_va != config.va)
+    return false;
+  static uint64_t frame = 0;
+  static u32 count = 0;
+  const uint64_t now = TextureFrameLocked();
+  if (now != frame) {
+    frame = now;
+    count = 0;
+  }
+  ++count;
+  const u32 step = g_rex_diag_cycle.load(std::memory_order_relaxed);
+  static u32 logged_step = UINT32_MAX;
+  if (step != logged_step) {
+    logged_step = step;
+    RGPU_INFO("[diag-keep] L+R+Minus step {}: resolves into {:08X} after the first {} of a frame {}", step, config.va,
+              config.keep, (step & 1) ? "LEFT OUT" : "done (as the game asks)");
+  }
+  return (step & 1) && count > config.keep && !(flags & 0x300);
+}
+}  // namespace
+
 void ResolveStateLocked(const u8 *device_state, u32 flags, const ClearRect *source_rect,
                         u32 dest_texture_va, const d3d::TextureFetchConstant *dest_format,
                         i32 dest_x, i32 dest_y, u32 dest_level, u32 dest_slice,
@@ -7722,6 +7771,11 @@ void ResolveStateLocked(const u8 *device_state, u32 flags, const ClearRect *sour
                 "{:08X} (scale {}, format {}, writes {})",
                 u32(desc->SurfaceInfo), u32(desc->ColorInfo), u32(desc->Format), u32(desc->Size), surface->guest_va,
                 u32(surface->scale.code), u32(surface->format), surface->writes);
+  }
+  if (DiagKeepResolveSkip(dest_texture_va, flags)) {
+    if (banjo::renut_gpu::ResolveTraceOn())
+      RGPU_INFO("[trace]   left out (dao_diag_keep_resolve)");
+    return;
   }
   plume::RenderCommandList *cmd = s.command_list;
   static uint32_t depth_logged = 0;
