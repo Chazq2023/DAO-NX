@@ -67,6 +67,15 @@ REXCVAR_DEFINE_INT32(me2_renut_ui_upscale, 1, "ME2/Renderer",
                      "Final pass upscale with me2_renut_ui_tonemap_low: 0 = FSR 1 EASU, 1 = bilinear")
     .range(0, 1)
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// DAO-NX (2026-12-28, optimisation phase; the user: "FSR high sharpening"): FSR 1 RCAS after the final pass's EASU
+// (me2_renut_ui_upscale 0): EASU into a texture of the output size (textures.cpp UiEasuSurfaceLocked), RCAS from it into
+// the final pass's target. AMD's scale: 0 = the most sharpening, each further unit (a "stop") halves it; 0.2 = high.
+// Negative: no RCAS (EASU straight into the target, as before).
+REXCVAR_DEFINE_DOUBLE(renut_fsr_sharpness, 0.2, "Nuts&Bolts/Graphics",
+                      "FSR 1 sharpening (RCAS) after the final pass's upscale, in AMD's stops: 0 = strongest, 0.2 = "
+                      "high, 1 = half, 2 = a quarter; negative = off. Read at start")
+    .range(-1.0, 4.0)
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_INT32(me2_renut_ui_upscale_ab_s, 0, "ME2/Renderer",
                      "A/B: alternate me2_renut_ui_upscale with the other upscale every this many seconds; 0 = off")
     .range(0, 3600)
@@ -1871,14 +1880,28 @@ bool UiUpscaleSurfaceLocked(HostSurface *low, HostSurface *high) {
               bilinear ? "bilinear" : "FSR 1 EASU", upscale_cvar, upscale_ab_s);
   }
   static const uint32_t kEasuProfileLabel = gpu_profile::Label("final pass EASU");
+  static const uint32_t kRcasProfileLabel = gpu_profile::Label("final pass EASU + RCAS");
   static const uint32_t kBilinearProfileLabel = gpu_profile::Label("final pass bilinear");
+  // renut_fsr_sharpness: EASU into a texture of the output size, then RCAS from it into 'high'.
+  static const double sharpness = REXCVAR_GET(renut_fsr_sharpness);
+  const plume::RenderRect out = ScaleRect(plume::RenderRect(0, 0, int32_t(high->width), int32_t(high->height)), high->scale);
+  HostTexture *easu_out = nullptr;
+  if (!bilinear && sharpness >= 0.0 && s.fsr_rcas_ps && out.right > 0 && out.bottom > 0) {
+    gpu_profile::Mark(s, kRcasProfileLabel);
+    easu_out = UiEasuSurfaceLocked(aa, high->format, uint32_t(out.right), uint32_t(out.bottom), high->scale);
+    if (easu_out) {
+      TransitionTextureLocked(easu_out, plume::RenderTextureLayout::SHADER_READ);
+      g_bound.framebuffer = nullptr;  // the EASU pass set its own: BindTargets below binds 'high' again
+    }
+  }
   static std::unordered_map<uint32_t, std::unique_ptr<plume::RenderPipeline>> pipelines;
-  auto &pipeline = pipelines[uint32_t(high->format) | (bilinear ? 0x80000000u : 0u)];
+  auto &pipeline =
+      pipelines[uint32_t(high->format) | (bilinear ? 0x80000000u : 0u) | (easu_out ? 0x40000000u : 0u)];
   if (!pipeline) {
     plume::RenderGraphicsPipelineDesc desc;
     desc.pipelineLayout = s.utility_layout.get();
     desc.vertexShader = s.present_vs.get();
-    desc.pixelShader = bilinear ? s.present_ps.get() : s.fsr_easu_ps.get();
+    desc.pixelShader = bilinear ? s.present_ps.get() : easu_out ? s.fsr_rcas_ps.get() : s.fsr_easu_ps.get();
     desc.primitiveTopology = plume::RenderPrimitiveTopology::TRIANGLE_LIST;
     desc.cullMode = plume::RenderCullMode::NONE;
     desc.renderTargetCount = 1;
@@ -1888,7 +1911,9 @@ bool UiUpscaleSurfaceLocked(HostSurface *low, HostSurface *high) {
     pipeline = s.device->createGraphicsPipeline(desc);
     if (!pipeline)
       return false;
-    pipeline->setName(bilinear ? "renut final pass tonemap (bilinear)" : "renut final pass tonemap (FSR 1 EASU)");
+    pipeline->setName(bilinear   ? "renut final pass tonemap (bilinear)"
+                      : easu_out ? "renut final pass tonemap (FSR 1 RCAS)"
+                                 : "renut final pass tonemap (FSR 1 EASU)");
   }
   Targets t;
   t.colors[t.color_count++] = high;
@@ -1898,7 +1923,7 @@ bool UiUpscaleSurfaceLocked(HostSurface *low, HostSurface *high) {
   if (!BindTargets(t))
     return false;
   // After the bind: binding the target marks the pass's own label ("draws WxH color"), which took this time before.
-  gpu_profile::Mark(s, bilinear ? kBilinearProfileLabel : kEasuProfileLabel);
+  gpu_profile::Mark(s, bilinear ? kBilinearProfileLabel : easu_out ? kRcasProfileLabel : kEasuProfileLabel);
   plume::RenderCommandList *cmd = s.command_list;
   const plume::RenderRect host = ScaleRect(plume::RenderRect(0, 0, int32_t(t.width), int32_t(t.height)), t.scale);
   cmd->setViewports(plume::RenderViewport(0.0f, 0.0f, float(host.right), float(host.bottom)));
@@ -1918,6 +1943,13 @@ bool UiUpscaleSurfaceLocked(HostSurface *low, HostSurface *high) {
     push.param0 = 1.0f;
     push.param1 = 0.0f;
     cmd->setGraphicsPushConstants(0, &push, 0, sizeof(push));
+  } else if (easu_out) {
+    // fsr_rcas_ps: EASU's output read 1:1; param0 = the linear sharpness (FsrRcasCon: exp2(-stops)).
+    push.texture_index = easu_out->slot;
+    push.sampler_index = kPointClampSamplerSlot;
+    push.param0 = float(std::exp2(-sharpness));
+    push.param1 = 0.0f;
+    cmd->setGraphicsPushConstants(0, &push, 0, sizeof(push));
   } else {
     const EasuPush easu{push, MakeEasuConstants(aa->alloc_width, aa->alloc_height,
                                               uint32_t(host.right), uint32_t(host.bottom))};
@@ -1934,8 +1966,9 @@ bool UiUpscaleSurfaceLocked(HostSurface *low, HostSurface *high) {
   g_bound.viewport_set = false;
   static uint32_t logged = 0;
   if (logged++ < 4)
-    RGPU_INFO("[me2-ui] tonemap at {}x{}, FXAA + FSR 1 EASU -> {}x{} for the HUD (me2_renut_ui_tonemap_low)", low_w,
-              low_h, host.right, host.bottom);
+    RGPU_INFO("[me2-ui] tonemap at {}x{}, FXAA + {} -> {}x{} for the HUD (me2_renut_ui_tonemap_low)", low_w, low_h,
+              bilinear ? "bilinear" : easu_out ? fmt::format("FSR 1 EASU + RCAS ({} stops)", sharpness) : "FSR 1 EASU",
+              host.right, host.bottom);
   return true;
 }
 

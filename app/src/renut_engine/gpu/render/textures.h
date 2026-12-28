@@ -341,6 +341,11 @@ bool TakeUtilityPassDrawnLocked();
 // me2-nx-deko (me2_renut_ui_tonemap_low): FXAA of a scene-scale target into a texture of exactly 'width' x 'height'.
 HostTexture *UiFxaaSurfaceLocked(uint32_t slot, plume::RenderFormat format, uint32_t width, uint32_t height,
                                  RenderScale scale);
+// DAO-NX (2026-12-28, renut_fsr_sharpness): FSR 1 EASU of 'input' (its whole texture) into a texture of exactly
+// 'width' x 'height', which RCAS then sharpens into the final pass's target (draw.cpp UiUpscaleSurfaceLocked). Changes
+// the command list's framebuffer, pipeline, viewport and push constants; null when it cannot be drawn.
+HostTexture *UiEasuSurfaceLocked(const HostTexture *input, plume::RenderFormat format, uint32_t width, uint32_t height,
+                                 RenderScale scale);
 // FillTextures' memos from before now are stale (the final pass started).
 void BumpTextureEpochLocked();
 

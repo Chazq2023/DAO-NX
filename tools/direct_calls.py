@@ -34,7 +34,9 @@ SOURCES = [os.path.join(APP, 'src'), os.path.join(APP, 'mgr_src'), os.path.join(
            os.path.join(SDK, 'src'), os.path.join(SDK, 'include'),
            os.path.join(APP, 'overrides.toml'), os.path.join(APP, 'overrides_data_dll.toml'),
            os.path.join(APP, 'perf_overrides.toml'), os.path.join(APP, 'sa2_manifest.toml'),
-           os.path.join(APP, 'CMakeLists.txt')]
+           os.path.join(APP, 'CMakeLists.txt'),
+           # DAO-NX (2026-12-28): DAO's sources and tomls; its code reaches 0x83xxxxxx (the regex in hooked() too).
+           os.path.join(APP, 'dao_src'), os.path.join(APP, 'dao_overrides.toml'), os.path.join(APP, 'dao_manifest.toml')]
 # Diagnostic builds (e.g. the Direct3D census) list hooks that live outside the scanned sources here, one sub_X per
 # line; an empty or missing file adds nothing. Every run reads it, so a codegen re-run keeps them.
 EXTRA_LIST = os.path.join(ROOT, 'out', 'extra_hooks.txt')
@@ -57,7 +59,7 @@ def hooked():
                 continue
             if path.endswith(CODE_SUFFIXES):
                 text = CodeOnly(text)
-            for m in re.findall(r'(?<![0-9A-Fa-f])(82[0-9A-Fa-f]{6})(?![0-9A-Fa-f])', text):
+            for m in re.findall(r'(?<![0-9A-Fa-f])(8[23][0-9A-Fa-f]{6})(?![0-9A-Fa-f])', text):
                 names.add('sub_' + m.upper())
     return names
 

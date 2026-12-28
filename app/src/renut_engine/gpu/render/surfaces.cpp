@@ -103,6 +103,14 @@ REXCVAR_DEFINE_BOOL(me2_renut_ui_starter_check, true, "ME2/Renderer",
 // frame's final pass began with it. A dropped starter is learned again once it has been the frame's last run (the final
 // pass) this many frames in a row without its pass going on; each further drop doubles the wait (up to 16x), so a shader
 // that keeps flipping stays out.
+// DAO-NX (2026-12-28, run 18): DAO's gameplay tonemap (AF92E47DE49CDD63; 111D84A75A5C3A56 in conversations) was
+// dropped as a starter every time the game opened a menu or saved: after the final pass DAO draws the finished image
+// into its own small targets (the menu's blurred backdrop at 640x360, the save's 436x256 thumbnail). Each drop left the
+// HUD at the scene's resolution for 60, 120, 240... frames. Starters in this list are never dropped.
+REXCVAR_DEFINE_STRING(dao_renut_ui_sticky_starters, "", "DAO/Renderer",
+                      "Pixel shaders (hex hashes, comma-separated) that stay final-pass starters once learned, even "
+                      "when the game draws into other targets after its final pass (menus, save thumbnails)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_INT32(me2_renut_ui_starter_relearn_frames, 60, "ME2/Renderer",
                      "Frames a dropped final-pass starter must end the frame (without its pass going on) before it is "
                      "learned again; doubled at each further drop; 0 = dropped for good")
@@ -181,8 +189,45 @@ bool DroppedStarter(uint64_t key) {
   return n && n->active;
 }
 
+// A comma-separated list of 16-digit hex shader hashes (an item that is not one is warned about and skipped).
+std::vector<uint64_t> ParseShaderHashes(const std::string &list, const char *cvar) {
+  std::vector<uint64_t> out;
+  size_t at = 0;
+  while (at < list.size()) {
+    size_t end = list.find(',', at);
+    if (end == std::string::npos)
+      end = list.size();
+    std::string item = list.substr(at, end - at);
+    item.erase(std::remove_if(item.begin(), item.end(), [](char c) { return c == ' ' || c == '\t'; }), item.end());
+    if (!item.empty()) {
+      char *stop = nullptr;
+      const uint64_t hash = std::strtoull(item.c_str(), &stop, 16);
+      if (stop && *stop == '\0' && hash)
+        out.push_back(hash);
+      else
+        RGPU_WARN("{}: '{}' is not a hex shader hash", cvar, item);
+    }
+    at = end + 1;
+  }
+  return out;
+}
+
+// dao_renut_ui_sticky_starters.
+bool StickyUiStarter(uint64_t ps_hash) {
+  static const std::vector<uint64_t> hashes =
+      ParseShaderHashes(REXCVAR_GET(dao_renut_ui_sticky_starters), "dao_renut_ui_sticky_starters");
+  return ps_hash && std::find(hashes.begin(), hashes.end(), ps_hash) != hashes.end();
+}
+
 // The pair 'bad' started a final pass that went on (me2_renut_ui_starter_check): out of the starters.
 void DropUiStarter(uint64_t bad, uint64_t bad_ps, u32 run_va, u32 target_va, u32 width, u32 height) {
+  if (StickyUiStarter(bad_ps)) {
+    static uint32_t logged = 0;
+    if (logged++ < 16)
+      RGPU_INFO("[me2-ui] pixel shader {:016X} (into {:08X}): its final pass went on to {:08X} ({}x{}), kept as a "
+                "starter (dao_renut_ui_sticky_starters)", bad_ps, run_va, target_va, width, height);
+    return;
+  }
   for (uint64_t &starter : g_ui_starters)
     if (starter == bad)
       starter = 0;
@@ -214,28 +259,8 @@ bool UiNativeStarter(uint64_t ps_hash);
 std::atomic<uint64_t> g_me2_movie_draws{0};  // draws with a movie pixel shader (render thread)
 namespace {
 bool UiNativeStarter(uint64_t ps_hash) {
-  static const std::vector<uint64_t> hashes = [] {
-    std::vector<uint64_t> out;
-    const std::string list = REXCVAR_GET(me2_renut_ui_native_starters);
-    size_t at = 0;
-    while (at < list.size()) {
-      size_t end = list.find(',', at);
-      if (end == std::string::npos)
-        end = list.size();
-      std::string item = list.substr(at, end - at);
-      item.erase(std::remove_if(item.begin(), item.end(), [](char c) { return c == ' ' || c == '\t'; }), item.end());
-      if (!item.empty()) {
-        char *stop = nullptr;
-        const uint64_t hash = std::strtoull(item.c_str(), &stop, 16);
-        if (stop && *stop == '\0' && hash)
-          out.push_back(hash);
-        else
-          RGPU_WARN("me2_renut_ui_native_starters: '{}' is not a hex shader hash", item);
-      }
-      at = end + 1;
-    }
-    return out;
-  }();
+  static const std::vector<uint64_t> hashes =
+      ParseShaderHashes(REXCVAR_GET(me2_renut_ui_native_starters), "me2_renut_ui_native_starters");
   if (std::find(hashes.begin(), hashes.end(), ps_hash) == hashes.end())
     return false;
   static uint32_t logged = 0;
@@ -567,7 +592,15 @@ void LatchResolutionScaleLocked() {
     const int32_t ui_height = docked ? REXCVAR_GET(me2_renut_ui_height_docked) : REXCVAR_GET(me2_renut_ui_height_handheld);
     RenderScale ui = scale;
     // Only over a scaled scene: a deko3d package made for 1x (scale forced to 1x above) cannot draw another scale.
-    if (ui_height > 0 && scale.code != 0 && RenderScale::FromRatio(uint32_t(ui_height), 720, ui) && ui.code <= 4 && ui.Factor() > scale.Factor()) {
+    // DAO-NX (2026-12-28, the user's docked goal: a 720p scene to 1080p with FSR): or over a 1x scene when the package
+    // draws at any scale (deko3d::PackageScales; the final pass at 1.5x, code 2).
+#if defined(PLUME_DEKO3D)
+    const bool package_scales = !IsDeko3D() || banjo::renut_gpu::deko3d::PackageScales();
+#else
+    const bool package_scales = true;
+#endif
+    if (ui_height > 0 && (scale.code != 0 || package_scales) && RenderScale::FromRatio(uint32_t(ui_height), 720, ui) &&
+        ui.code <= 4 && ui.Factor() > scale.Factor()) {
       if (ui != g_ui_scale)
         RGPU_INFO("[me2-ui] final pass (tonemap, HUD, menus) at {}x{} over a {}x{} scene", ui.Size(GuestScreenWidth()),
                   ui.Size(720), scale.Size(GuestScreenWidth()), scale.Size(720));

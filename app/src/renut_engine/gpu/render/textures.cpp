@@ -2531,6 +2531,72 @@ HostTexture *UiFxaaSurfaceLocked(uint32_t slot, plume::RenderFormat format, uint
   return &t;
 }
 
+HostTexture *UiEasuSurfaceLocked(const HostTexture *input, plume::RenderFormat format, uint32_t width, uint32_t height,
+                                 RenderScale scale) {
+  auto &s = State();
+  plume::RenderCommandList *cmd = Video::CommandListLocked();
+  if (!cmd || !s.fsr_easu_ps || !input || input->slot == kInvalidDescriptor || !width || !height)
+    return nullptr;
+  UiSceneTarget &entry = g_ui_scene_targets[uint64_t(3) << 56 | uint64_t(format) << 40 | uint64_t(width) << 20 | height];
+  if (entry.target && entry.target->target.slot == kInvalidDescriptor)
+    return nullptr;
+  if (!entry.target) {
+    entry.target = MakeScratchTarget(format, width, height);
+    if (!entry.target)
+      return nullptr;
+    HostTexture &t = entry.target->target;
+    t.texture->setName("renut final pass tonemap (FSR 1 EASU, before RCAS)");
+    t.render_target = true;
+    t.dimension = TextureDimension::Tex2D;
+    t.width = width;
+    t.height = height;
+    t.scale = scale;
+    t.slot = ScratchSlot(*entry.target);
+    if (t.slot == kInvalidDescriptor)
+      return nullptr;
+  }
+  static std::unordered_map<uint32_t, std::unique_ptr<plume::RenderPipeline>> pipelines;
+  auto &pipeline = pipelines[uint32_t(format)];
+  if (!pipeline) {
+    plume::RenderGraphicsPipelineDesc desc;
+    desc.pipelineLayout = s.utility_layout.get();
+    desc.vertexShader = s.present_vs.get();
+    desc.pixelShader = s.fsr_easu_ps.get();
+    desc.primitiveTopology = plume::RenderPrimitiveTopology::TRIANGLE_LIST;
+    desc.cullMode = plume::RenderCullMode::NONE;
+    desc.renderTargetCount = 1;
+    desc.renderTargetFormat[0] = format;
+    desc.renderTargetBlend[0] = plume::RenderBlendDesc::Copy();
+    desc.depthTargetFormat = plume::RenderFormat::UNKNOWN;
+    pipeline = s.device->createGraphicsPipeline(desc);
+    if (!pipeline)
+      return nullptr;
+    pipeline->setName("renut final pass tonemap (FSR 1 EASU, before RCAS)");
+  }
+  HostTexture &t = entry.target->target;
+  TransitionTextureLocked(&t, plume::RenderTextureLayout::COLOR_WRITE);
+  cmd->setFramebuffer(entry.target->framebuffer.get());
+  cmd->setViewports(plume::RenderViewport(0.0f, 0.0f, float(width), float(height)));
+  cmd->setScissors(plume::RenderRect(0, 0, int32_t(width), int32_t(height)));
+  cmd->setGraphicsPipelineLayout(s.utility_layout.get());
+  cmd->setPipeline(pipeline.get());
+  cmd->setGraphicsDescriptorSet(s.texture_set.get(), 0);
+  cmd->setGraphicsDescriptorSet(s.sampler_set.get(), 1);
+  UtilityPush push{};
+  push.scale[0] = push.scale[1] = 1.0f;
+  push.texture_index = input->slot;
+  push.sampler_index = kLinearClampSamplerSlot;
+  push.param0 = float(width);
+  push.param1 = float(height);
+  const EasuPush easu{push, MakeEasuConstants(input->alloc_width, input->alloc_height, width, height)};
+  cmd->setGraphicsPushConstants(0, &easu, 0, sizeof(easu));
+  cmd->drawInstanced(3, 1, 0, 0);
+  g_utility_pass_drawn = true;
+  entry.frame = g_frame;
+  t.used_frame = g_frame;
+  return &t;
+}
+
 bool TakeUtilityPassDrawnLocked() {
   const bool drawn = g_utility_pass_drawn;
   g_utility_pass_drawn = false;

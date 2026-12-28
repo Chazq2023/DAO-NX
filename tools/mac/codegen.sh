@@ -1,6 +1,8 @@
 #!/bin/bash
 # Translates assets/game_root/default.xex (+ the sibling TU7 default.xexp) to C++ in app/generated/.
-# macOS counterpart of tools/codegen.ps1, classic flavour only for now. Takes ~7 minutes on an i7-9750H.
+# macOS counterpart of tools/codegen.ps1. Takes ~7 minutes on an i7-9750H, then the flavour's post-codegen steps
+# (tools/post_codegen.py, ~15 minutes): DAO-NX (2026-12-28) the optimised flavour of app/dao_codegen_flavor.toml.
+# POST_CODEGEN=0 skips them (the generator's output as is).
 #   bash tools/mac/codegen.sh
 # Output: app/generated/ (never committed), out/default_image.bin (the patched image), out/codegen.log
 set -euo pipefail
@@ -19,3 +21,12 @@ if ! "$REXGLUE" codegen dao_manifest.toml > "$ROOT/out/codegen.log" 2>&1; then
   exit 1
 fi
 tail -10 "$ROOT/out/codegen.log"
+if [ "${POST_CODEGEN:-1}" = 1 ]; then
+  cd "$ROOT"
+  if ! REXSDK_DIR="$ROOT/sdk" python3 tools/post_codegen.py > "$ROOT/out/post_codegen.log" 2>&1; then
+    tail -30 "$ROOT/out/post_codegen.log"
+    echo "post_codegen failed, see out/post_codegen.log"
+    exit 1
+  fi
+  tail -3 "$ROOT/out/post_codegen.log"
+fi
