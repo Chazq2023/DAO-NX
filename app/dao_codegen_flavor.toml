@@ -1,0 +1,34 @@
+# DAO-NX (2026-12-28, optimisation phase): the "optimised" codegen flavour for Dragon Age: Origins, included by
+# dao_manifest.toml. Root keys only (they must stay outside any table).
+#
+# Run 18 (docked, CPU 1785 MHz): the game's main thread (Eclipse::Update) and render thread (DragonAge::Render) took
+# 65-80 % of a core each for 21-28 fps, built with the classic codegen (every guest register in the PPCContext, no
+# post-codegen steps). The user's goal is a locked 30 fps at CPU 1224 MHz handheld and 1785 MHz docked.
+#
+# These are Lazarus's options (app/codegen_flavor.toml, ME2's; the notes there give each one's measurements) that need
+# no list of the game's own functions:
+#   - cr0-cr7, ctr, xer and the lwarx reservation as C++ locals; skip_msr; dform_disp_split; fctiwz / fcti / div inline;
+#   - non_volatile_as_local (r14-r31, f14-f31, v14-v31/v64-v127 as locals) and elide_lr_stores (no ctx.lr store before
+#     each call). Only diagnostics and the SDK's dispatcher read ctx.lr (as in Lazarus). A function that reads one of
+#     these registers before writing it (a split piece or funclet reading its parent's) is marked share_registers in
+#     dao_overrides.toml from tools/read_before_write.py on code generated with these options;
+#   - the flush-mode options (fp_moves_modeless, fp_compares_modeless, fp_mode_lookahead, fp_copy_pairs), exact by the
+#     SDK's tests.
+# NOT here yet: non_argument_as_local (r0, r2, r11, r12, f0, v32-v63 as locals): it needs DAO's own keep list
+# (tools/non_argument_audit.py: the __save/__rest helpers, the stack probe, the EH dispatch).
+cr_as_local = true
+ctr_as_local = true
+xer_as_local = true
+reserved_as_local = true
+skip_msr = true
+dform_disp_split = true
+fctiwz_inline = true
+non_volatile_as_local = true
+elide_lr_stores = true
+fp_moves_modeless = true
+fp_compares_modeless = true
+fp_mode_lookahead = true
+fp_mode_lookahead_past_branch = false
+fcti_inline = true
+fp_copy_pairs = true
+div_inline = true

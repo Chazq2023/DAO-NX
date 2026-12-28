@@ -82,7 +82,8 @@ def select_pipeline(flavor_toml):
 def main():
     gen = sys.argv[sys.argv.index('--gen') + 1] if '--gen' in sys.argv else GEN
     scratch = gen != GEN  # a copy for measurements (tools/scratch_ab.py): no localized copies, no flavour file
-    flavor_toml = open(os.path.join(APP, 'codegen_flavor.toml'), encoding='utf-8').read()
+    # DAO-NX (2026-12-28): DAO's flavour (dao_manifest.toml includes it); app/codegen_flavor.toml is ME2's.
+    flavor_toml = open(os.path.join(APP, 'dao_codegen_flavor.toml'), encoding='utf-8').read()
     flavor, optimised = select_pipeline(flavor_toml)
     # me2-nx-deko: no tools/mgr_repair_branches.py (MGR's jump tables, MGR's addresses).
     trees = [t for t in ('default', 'data_dll') if os.path.isdir(os.path.join(gen, t))]
@@ -145,13 +146,9 @@ def main():
         for tree in trees:
             run(tool('fp_sign_ops.py'), '--gen', os.path.join(gen, tree))
             run(tool('single_floats.py'), '--gen', os.path.join(gen, tree))
-    # New ME2 hooks must also intercept direct calls left by earlier generator
-    # passes, in both classic and optimised trees.
-    run(tool('me2_option_hooks.py'), '--gen', os.path.join(gen, 'default'))
-    run(tool('me2_ui_input_hooks.py'), '--gen', os.path.join(gen, 'default'))
-    # ME2 (2026-10-26): size-aware draw distance of small static meshes in InitViews' element loop. Last: it reads
-    # the register names the steps above gave (ll_f0, ll_r11), in both flavours.
-    run(tool('pch_cull_distance.py'), '--gen', os.path.join(gen, 'default'))
+    # DAO-NX (2026-12-28): ME2's own steps are not run on DAO's code: me2_option_hooks.py, me2_ui_input_hooks.py and
+    # pch_cull_distance.py patch ME2's functions by address, and watch_marks.py (below) marks ME2's Direct3D writers
+    # (app/watch_writers.txt; DAO runs with me2_renut_watch_chunks off).
     # ME2 (2026-10-27): plain dcbz clears the whole 128-byte line on the Xbox 360 (ReXGlue: 32 bytes).
     for tree in trees:
         run(tool('dcbz_128.py'), '--gen', os.path.join(gen, tree))
@@ -159,12 +156,11 @@ def main():
     # marks its 4 KB page, so Renut proves its cached vertex, index and texture copies without hashing them
     # (banjo_renut_store_cards). Idempotent; REX_STORE_CARDS_OFF compiles the cards out. No branch is added (a byte
     # store per guest store), so the functions' control flow, and the PGO profile made on it, stay as they were.
-    run(tool('store_cards.py'), '--gen', os.path.join(gen, 'default'), '--hot', '-')
-    # ME2 (2026-11-04): the watch marks, after the cards: the card stores of the functions that write the D3D device
-    # also mark its 64-byte chunk, so Renut's draw capture compares only those (me2_renut_watch_chunks). Branch-free.
-    watch_list = os.path.join(APP, 'watch_writers.txt')
-    if os.path.exists(watch_list):
-        run(tool('watch_marks.py'), '--gen', os.path.join(gen, 'default'), '--list', watch_list)
+    # DAO-NX (2026-12-28): not run yet. A byte store per guest store, on the game's own threads, which are DAO's limit
+    # (run 18), to save hashing on Renut's render thread, which is not; to be measured before it goes in. DAO's tiled
+    # textures are hashed whole without the cards (dao_renut_tiled_whole_hash).
+    if os.environ.get('DAO_STORE_CARDS') == '1':
+        run(tool('store_cards.py'), '--gen', os.path.join(gen, 'default'), '--hot', '-')
     if scratch:
         print(f'post_codegen: {flavor} codegen steps done on {gen}')
         return
