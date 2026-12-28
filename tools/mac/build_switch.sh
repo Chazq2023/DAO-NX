@@ -115,6 +115,20 @@ step_build() {
       echo "build_switch: PGO mode now '${PGO:-none}' in $BUILD"
     fi
   fi
+  # PGO=use: GCC reads the profile when it compiles, and ninja does not know the .gcda files are inputs, so a new
+  # profile (another session merged) would only relink the old objects. When the profile differs from the one this
+  # folder was compiled with, the objects of the targets CMakeLists.txt gives -fprofile-use are deleted.
+  if [ "$PGO" = use ]; then
+    local fp stamp="$BUILD/pgo-profile.sha256"
+    fp=$(cat "$PGO_DIR"/*.gcda | shasum -a 256 | cut -c1-64)
+    if [ "$(cat "$stamp" 2>/dev/null)" != "$fp" ]; then
+      local t
+      for t in sa2_recomp sa2 mgr_renut_gpu; do
+        [ -d "$BUILD/CMakeFiles/$t.dir" ] && find "$BUILD/CMakeFiles/$t.dir" -name '*.obj' -delete
+      done
+      echo "build_switch: new PGO profile: the profiled targets' objects are recompiled"
+    fi
+  fi
   # The build's identity in the log's first lines (dao_main.cpp reads it when present; not committed).
   printf '#define DAO_BUILD_STAMP "%s %s%s"\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     "$(git -C "$ROOT" rev-parse --short HEAD)" "$(git -C "$ROOT" diff --quiet || echo '+dirty')" \
@@ -123,6 +137,7 @@ step_build() {
   cmake --build "$BUILD" --target sa2 -j "$JOBS" > "$BUILD-build.log" 2>&1 ||
     { grep -n -m 30 -E "error|undefined reference" "$BUILD-build.log"; tail -20 "$BUILD-build.log"; exit 1; }
   echo "build took $(( $(date +%s) - t0 )) s (JOBS=$JOBS, LTO=$LTO, PGO=${PGO:-none})"
+  [ "$PGO" = use ] && cat "$PGO_DIR"/*.gcda | shasum -a 256 | cut -c1-64 > "$BUILD/pgo-profile.sha256"
   # Deploy: the NRO for the SD card, and its unstripped ELF kept by the NRO's hash for crash stacks.
   local sha
   sha=$(shasum -a 256 "$BUILD/sa2.nro" | cut -c1-16)
