@@ -16,7 +16,9 @@
 # Output: out/sd/switch/dao-nx/dao.nro (copy the folder to the SD card's /switch/), and the unstripped ELF in
 # out/deployments/<sha256 of the NRO>/dao.elf for reading crash stacks. Build log: <build dir>-build.log.
 #
-# Milestone 1 has no game shaders yet (docs/plan.md, phase 6): the renderer starts with none.
+# The game's shaders: bash tools/mac/build_shaders.sh first (phase 6). It writes the shader table compiled into the NRO
+# and the files that go beside it (deko3d_glsl.bin, deko3d_shaders.bin and its .idx), which step build copies into
+# out/sd/switch/dao-nx/. Without it the build still works, with an empty table: the renderer draws nothing.
 set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 . "$ROOT/tools/mac/env.sh"
@@ -34,8 +36,8 @@ check_inputs() {
   # FFmpeg's config.h for Horizon (upstream's says "no config" there); tools/nx/build_switch.sh copied it at sync.
   cmp -s "$ROOT/tools/nx/ffmpeg_config.h" "$ROOT/sdk/thirdparty/FFmpeg/config.h" ||
     cp -p "$ROOT/tools/nx/ffmpeg_config.h" "$ROOT/sdk/thirdparty/FFmpeg/config.h"
-  # Renut's table of the game's shaders. Until DAO's shader pipeline makes the real one (docs/plan.md, phase 6), an
-  # empty table in the renderer's layout (kShaderCacheLayout, gpu/shaders/shader_cache.h): every lookup finds nothing.
+  # Renut's table of the game's shaders: tools/mac/build_shaders.sh writes the real one. Without it, an empty table in
+  # the renderer's layout (kShaderCacheLayout, gpu/shaders/shader_cache.h): every lookup finds nothing.
   # Rewritten (only when it changes) while it is this script's own placeholder; a real table is never touched.
   local cache="$ROOT/app/out/renut_switch_release/shader_cache_switch.cpp"
   local marker="// Written by tools/mac/build_switch.sh: an EMPTY shader table"
@@ -101,6 +103,16 @@ step_build() {
   cp -p "$BUILD/sa2.nro" "$OUT_SD/dao.nro"
   cp -p "$BUILD/sa2" "$ROOT/out/deployments/$sha/dao.elf"
   echo "NRO: $OUT_SD/dao.nro ($(du -h "$OUT_SD/dao.nro" | cut -f1)); ELF kept as out/deployments/$sha/dao.elf"
+  # The game's shaders beside the NRO (tools/mac/build_shaders.sh), when the table compiled in is the real one.
+  local cache="$ROOT/app/out/renut_switch_release/shader_cache_switch.cpp" f
+  if head -1 "$cache" | grep -qF "an EMPTY shader table"; then
+    echo "no game shaders (bash tools/mac/build_shaders.sh): the renderer draws nothing"
+  else
+    for f in deko3d_glsl.bin deko3d_shaders.bin deko3d_shaders.bin.idx; do
+      cp -p "$ROOT/app/out/renut_switch_release/sd/$f" "$OUT_SD/$f"
+      echo "beside the NRO: $f ($(du -h "$OUT_SD/$f" | cut -f1))"
+    done
+  fi
 }
 
 steps=("$@"); [ ${#steps[@]} -eq 0 ] && steps=(all)
