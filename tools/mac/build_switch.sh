@@ -10,7 +10,10 @@
 # Variables:
 #   DEV=1 (default)  no LTO: links in minutes. DEV=0: LTO, the release build (out/nx, much longer link).
 #   JOBS (default 6) parallel compiles: each GCC job on the generated code takes 1-2 GB; this Mac has 16 GB.
-#   LTO_JOBS (default 6) parallel LTO partitions (DEV=0 only).
+#   LTO_JOBS (default 6) parallel LTO partitions (DEV=0 only). DAO's LTO link has 512 partitions of ~150 MB each:
+#            the host's thread count (12 here) is the limit, not memory.
+#   BUILD_DIR (default out/nx-dev, or out/nx with DEV=0) the build folder: a second build can compile beside one
+#            that is still linking.
 #   DAO_RENUT_GAME_HOOKS (default ON)  Renut's Direct3D hooks on DAO's own Direct3D; OFF: milestone 1's renderer-only build.
 #
 # Output: out/sd/switch/dao-nx/dao.nro (copy the folder to the SD card's /switch/), and the unstripped ELF in
@@ -26,6 +29,7 @@ JOBS=${JOBS:-6}
 LTO_JOBS=${LTO_JOBS:-6}
 HOOKS=${DAO_RENUT_GAME_HOOKS:-ON}
 if [ "${DEV:-1}" = 1 ]; then BUILD="$ROOT/out/nx-dev"; LTO=OFF; else BUILD="$ROOT/out/nx"; LTO=ON; fi
+BUILD=${BUILD_DIR:-$BUILD}
 OUT_SD="$ROOT/out/sd/switch/dao-nx"
 
 check_inputs() {

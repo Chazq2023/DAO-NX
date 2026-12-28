@@ -152,6 +152,10 @@ class DaoApp : public rex::ReXApp {
            "sa2_render_height_handheld = 540\nsa2_render_height_docked = 720\n"
            "me2_renut_ui_height_handheld = 720\nme2_renut_ui_height_docked = 1080\n"
            "me2_renut_ui_upscale = 0\nrenut_fsr_sharpness = 0.2\n"
+           // The user's goal is a locked 30 fps: every frame released 1/30 s apart (me2_fps_limit, aligned to the
+           // display's refreshes by banjo_display_sync). The game's own pacing reads the presentation interval at ME2's
+           // device offset, which DAO's device need not share: its menus ran at 60 fps (run 18).
+           "me2_fps_limit = 30\n"
            // DAO's gameplay tonemaps stay final-pass starters when a menu or a save draws after the final pass (run 18).
            "dao_renut_ui_sticky_starters = \"AF92E47DE49CDD63,111D84A75A5C3A56\"\n"
            // DAO's data is 6.5 GB, over FAT32's 4 GB file limit, so the console's single-file pack builder always
