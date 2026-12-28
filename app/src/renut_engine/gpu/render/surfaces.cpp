@@ -772,6 +772,19 @@ void ColorAliasesLocked(const HostSurface *surface, std::vector<HostSurface *> &
   }
 }
 
+HostSurface *DepthTargetOverLocked(const HostSurface *color) {
+  if (!color || color->depth)
+    return nullptr;
+  for (const auto &[key, target] : g_targets) {
+    const HostSurface *t = target.get();
+    if (t && t->depth && t->texture && t->info_word == color->info_word &&
+        (t->color_info & 0xFFF) == (color->color_info & 0xFFF) && t->scale == color->scale &&
+        t->width == color->width && t->height == color->height)
+      return target.get();
+  }
+  return nullptr;
+}
+
 HostSurface *Msaa4xBackingLocked(const HostSurface *surface) {
   if (!surface || surface->depth || ((surface->info_word >> 16) & 3) != 2)
     return nullptr;

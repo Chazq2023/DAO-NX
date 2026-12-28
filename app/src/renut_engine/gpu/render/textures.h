@@ -290,6 +290,9 @@ HostTexture *GetResolveTextureLocked(u32 texture_va, plume::RenderFormat format,
 // words (kDepthResolveWordsFormat), which a texture of a 32-bit 8_8_8_8
 // format over the same memory is given (N&B's depth of field reads the depth
 // through such a header). Bumps 'resolves'.
+// DAO-NX (2026-12-28, dao_renut_edram_depth_reload): the depth resolve destination whose words a texture described by
+// 'fetch' reads (an 8_8_8_8 texture of its size over its memory), or null.
+HostTexture *DepthWordsSourceLocked(const TextureFetch &fetch);
 HostTexture *GetDepthResolveTextureLocked(u32 texture_va, RenderScale scale,
                                           const d3d::TextureFetchConstant *header_format = nullptr);
 

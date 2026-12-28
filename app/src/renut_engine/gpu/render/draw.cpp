@@ -103,6 +103,12 @@ extern "C" std::atomic<uint32_t> g_rex_diag_cycle;  // sdk/src/input/switch/swit
 // are not done while L+R+Minus has been pressed an odd number of times (those that clear after still are), so the final
 // pass shows the scene as the first N left it: with the meshes, the reload or the passes after lose them; without, they
 // were drawn black or the resolve lost them.
+// DAO-NX (2026-12-28, run 16): see EdramDepthReloadLocked.
+REXCVAR_DEFINE_BOOL(dao_renut_edram_depth_reload, true, "DAO/Renderer",
+                    "After a draw that writes a depth resolve's words through a colour view over a depth target's "
+                    "EDRAM (DAO's EDRAM reload), fill that depth target from the resolve's depth, as the console's "
+                    "shared EDRAM does. Off: particles draw through walls and the depth of field blurs everything")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_STRING(dao_diag_keep_resolve, "", "DAO/Diagnostics",
                       "\"VA:N\": with L+R+Minus pressed an odd number of times, resolves into texture VA after its "
                       "first N of a frame are left out, so later passes sample what the first N wrote");
@@ -5053,6 +5059,113 @@ void DrawLog(const DrawCall &call, const Geometry &geometry, const ShaderRecord 
             export_count);
 }
 
+// DAO-NX (2026-12-28, dao_renut_edram_depth_reload): EDRAM depth reload.
+// DAO's EDRAM reload (ps 56025D01573147B6, after the scene's two-tile resolve) writes the resolved scene colour to the 1x
+// target and, through a second colour target over the depth target's EDRAM (the same view: RB_SURFACE_INFO and base),
+// the depth resolve's words (with the depth tiles' 40-pixel half swap). On the console that is the depth target's
+// content from then on. Renut keeps that view as a colour target of its own, so the depth target kept what the draw
+// before left (run 16: fire and fog drawn through walls and characters, and the game's depth resolve of that target
+// right after gave the depth of field a flat depth: dialogue blurred whole). After a draw with two colour targets or more,
+// one over a depth target's view, that reads a texture as a depth resolve's words, the depth target is filled from that
+// resolve's float depth (depth_restore_ps; its stencil is left as it is).
+void EdramDepthReloadLocked(const d3d::Device &dev, u32 fetch_mask, const Targets &targets, const PipelineKey &key) {
+  static const bool on = REXCVAR_GET(dao_renut_edram_depth_reload);
+  if (!on || targets.color_count < 2)
+    return;
+  HostSurface *z = nullptr;
+  for (u32 i = 0; i < targets.color_count && i < key.color_count && !z; ++i)
+    if (((key.color_mask >> (4 * i)) & 0xF) && targets.colors[i])
+      z = DepthTargetOverLocked(targets.colors[i]);
+  if (!z || !z->texture || z->samples != plume::RenderSampleCount::COUNT_1)
+    return;
+  HostTexture *d = nullptr;
+  for (u32 r = 0; r < d3d::kTextureFetchSlots && !d; ++r)
+    if (fetch_mask & (1u << r))
+      d = DepthWordsSourceLocked(DeviceTextureFetch(dev, r));
+  auto &s = State();
+  if (!d || d->handed_from == z || !s.depth_restore_ps)
+    return;
+  static uint32_t failed = 0;
+  // The resolve's depth: the image it was handed (a depth view), or its own float target.
+  uint32_t slot = kInvalidDescriptor;
+  uint32_t source_w = d->alloc_width, source_h = d->alloc_height;
+  if (d->handed_from || d->held_current)
+    slot = DepthHandOverSlotLocked(*d, plume::RenderComponentMapping(), nullptr);
+  if (slot == kInvalidDescriptor && !d->handed_from && !d->held_current && d->texture &&
+      d->slot != kInvalidDescriptor) {
+    TransitionTextureLocked(d, plume::RenderTextureLayout::SHADER_READ);
+    slot = d->slot;
+  }
+  if (slot == kInvalidDescriptor) {
+    if (LogLimited(failed, 4))
+      RGPU_WARN("[dao] EDRAM depth reload into {:08X}: depth resolve {:08X} has no depth to read", z->guest_va,
+                d->guest_va);
+    return;
+  }
+  auto &pipeline = s.depth_restore_pipelines[uint32_t(z->format)];
+  if (!pipeline) {
+    plume::RenderGraphicsPipelineDesc desc;
+    desc.pipelineLayout = s.utility_layout.get();
+    desc.vertexShader = s.present_vs.get();
+    desc.pixelShader = s.depth_restore_ps.get();
+    desc.primitiveTopology = plume::RenderPrimitiveTopology::TRIANGLE_LIST;
+    desc.cullMode = plume::RenderCullMode::NONE;
+    desc.renderTargetCount = 0;
+    desc.depthTargetFormat = z->format;
+    desc.depthEnabled = true;
+    desc.depthWriteEnabled = true;
+    desc.depthFunction = plume::RenderComparisonFunction::ALWAYS;
+    desc.stencilEnabled = false;
+    pipeline = s.device->createGraphicsPipeline(desc);
+    if (!pipeline) {
+      if (LogLimited(failed, 4))
+        RGPU_WARN("[dao] EDRAM depth reload: no pipeline for depth format {}", int(z->format));
+      return;
+    }
+    pipeline->setName("dao EDRAM depth reload");
+  }
+  static const uint32_t kProfileLabel = gpu_profile::Label("EDRAM depth reload");
+  gpu_profile::Mark(s, kProfileLabel);
+  ForgetRepeatLocked();  // ME2 (me2_renut_repeat_draws): the bound state changes here
+  Targets t;
+  t.depth = z;
+  t.width = t.guest_width = z->width;
+  t.height = t.guest_height = z->height;
+  t.scale = z->scale;
+  {
+    const ProfileHold hold(kProfileLabel);
+    if (!BindTargets(t))
+      return;
+  }
+  plume::RenderCommandList *cmd = s.command_list;
+  const plume::RenderRect host = ScaleRect(plume::RenderRect(0, 0, int32_t(t.width), int32_t(t.height)), t.scale);
+  cmd->setViewports(plume::RenderViewport(0.0f, 0.0f, float(host.right), float(host.bottom)));
+  cmd->setScissors(host);
+  cmd->setGraphicsPipelineLayout(s.utility_layout.get());
+  cmd->setPipeline(pipeline.get());
+  cmd->setGraphicsDescriptorSet(s.texture_set.get(), 0);
+  cmd->setGraphicsDescriptorSet(s.sampler_set.get(), 1);
+  UtilityPush push{};
+  push.scale[0] = host.right > 0 ? float(source_w) / float(host.right) : 1.0f;
+  push.scale[1] = host.bottom > 0 ? float(source_h) / float(host.bottom) : 1.0f;
+  push.texture_index = slot;
+  push.sampler_index = kPointClampSamplerSlot;
+  cmd->setGraphicsPushConstants(0, &push, 0, sizeof(push));
+  cmd->drawInstanced(3, 1, 0, 0);
+  ++z->writes;
+  static uint32_t logged = 0;
+  if (LogLimited(logged, 4))
+    RGPU_INFO("[dao] EDRAM depth reload: depth target {:08X} ({}x{}, host {}x{}) filled from depth resolve {:08X} "
+              "({}x{}, {})", z->guest_va, z->width, z->height, host.right, host.bottom, d->guest_va, source_w, source_h,
+              d->handed_from || d->held_current ? "a handed image" : "its own target");
+  if (banjo::renut_gpu::ResolveTraceOn())
+    RGPU_INFO("[trace] EDRAM depth reload: {:08X} from depth resolve {:08X}", z->guest_va, d->guest_va);
+  g_bound.framebuffer = nullptr;
+  g_bound.pipeline = nullptr;
+  g_bound.layout = false;
+  g_bound.viewport_set = false;
+}
+
 // sa2-nx (2026-10-20, sa2_renut_chain_reuse): the previous chain draw's targets and viewport (DrawStateLocked).
 struct TargetsReuse {
   uint64_t seq = 0, epoch = 0;
@@ -6361,6 +6474,9 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
     FinishMemExportLocked(s, exports, export_count, export_offsets);
     g_bound.framebuffer = nullptr;  // the copies end any render pass
   }
+  // DAO-NX (2026-12-28, dao_renut_edram_depth_reload): before the fast path's state (it unbinds the draw's).
+  if (targets.color_count > 1)
+    EdramDepthReloadLocked(dev, fetch_mask, targets, key);
 #if defined(PLUME_DEKO3D)
   // ME2 (me2_renut_draw_fastpath): what a chain draw with only new geometry keeps from this one.
   if (fastpath_on && chain.seq && !call.tessellation && call.primitive != kPointList && !export_count &&

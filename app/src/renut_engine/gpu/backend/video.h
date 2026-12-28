@@ -210,6 +210,9 @@ struct VideoState {
   std::unique_ptr<plume::RenderShader> fxaa_ps;  // me2-nx-deko (2026-10-27): me2_renut_fxaa
   std::unique_ptr<plume::RenderPipeline> fxaa_pipeline;
   std::unordered_map<uint32_t, std::unique_ptr<plume::RenderPipeline>> resolve_copy_pipelines;  // by format
+  // DAO-NX (2026-12-28, dao_renut_edram_depth_reload): draw.cpp EdramDepthReloadLocked, pipelines by depth format.
+  std::unique_ptr<plume::RenderShader> depth_restore_ps;
+  std::unordered_map<uint32_t, std::unique_ptr<plume::RenderPipeline>> depth_restore_pipelines;
   std::unique_ptr<plume::RenderPipeline> depth_resolve_pipeline[2];
   // banjo-nx (2026-10-19, banjo_renut_depth_words_lazy): the same with the words target's writes masked off.
   std::unique_ptr<plume::RenderPipeline> depth_resolve_float_pipeline[2];

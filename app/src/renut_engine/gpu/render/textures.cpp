@@ -2143,6 +2143,8 @@ HostTexture *GetResolveTextureLocked(u32 texture_va, plume::RenderFormat format,
   return ResolveTarget(texture_va, format, scale, header_format, false, fetch);
 }
 
+HostTexture *DepthWordsSourceLocked(const TextureFetch &fetch) { return DepthWordsSource(fetch); }
+
 HostTexture *GetDepthResolveTextureLocked(u32 texture_va, RenderScale scale,
                                           const d3d::TextureFetchConstant *header_format) {
   TextureFetch fetch;
