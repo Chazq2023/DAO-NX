@@ -200,12 +200,28 @@ passing `-nostdinc++ -isystem <SDK>/usr/include/c++/v1` fixes it.
   - `RENUT_GAME_HOOKS` only reaches the renderer and the app, not the generated code: switching it rebuilds the
     renderer alone (the first switch rebuilt everything once).
 
+  - **Run 5** (logs in `out/run5/`): all 38 guards matched, then the record heap's 8 MB found no guest physical
+    memory: DAO takes **all the physical memory it finds free but 6 MB** into one pool at start-up (`sub_826613C0`:
+    `MmQueryStatistics`, then `XPhysicalAlloc(available - 0x600000, 64 KB pages)`), and sub-allocates from it. The
+    CreateDevice hook failed, the game did not check, a worker thread called a null pointer. Fixed by reserving
+    Renut's guest memory (record heap, ring sink and data, vertex / index scratch, fence: ~18 MB) as one **20 MB arena
+    before the guest starts** (`records::ReserveArena`, from `LaunchModule` in `dao_main.cpp`): the game sizes its pool
+    around it. The runtime gives the title the whole 512 MB less what is in use, ~30 MB more than a console did.
+  - **Run 6** (logs in `out/run6/`, 2.5 min, closed by hand): **no crash, sound, input**. The intro movies play (heard),
+    then the main menu and its music; the menus answer the pad. **A steady 30 fps** (5,521 swaps presented; render
+    thread 0.3 ms, GPU 2.2 ms a frame), **0 draws**: every draw is skipped for want of its shader, so the screen stays
+    black. Only warnings: 4 `D3DVertexShader_Bind ... the shader not known` (same cause) and BioWare's developer
+    paths (`E:\DAGame\...`).
+  - **The runtime's shader names match the disc extraction:** run 6 loaded 366 distinct shaders (90 vs, 276 ps) and
+    captured each on the card (`/switch/dao-nx/shader_capture/{vs|ps}_<xxh3>.bin`); **364 are in `out/shaders/dump/`
+    under the same name**. The other two (`vs_1d1bd3f9aa9cb2d1`, `ps_aeb3984f2e70a3c5`, the first two loaded) are the
+    boot splash's, compiled at run time from HLSL: their microcode is in that capture folder.
+
 ## Next steps
 
-1. Run 5: the NRO with the hooks on. Expected: the CreateDevice guards match, the render loop no longer spins on an
-   unanswered GPU, frames are presented (black or cleared: no game shaders yet), and the log lists the shaders missing.
-2. Phase 6: convert `out/shaders/dump/` with XenosRecomp on the Mac (SPIR-V, GLSL, DKSH), and the two splash shaders.
-3. Later: Ultimate Edition disc 2 (Awakening + DLC).
+1. Phase 6: convert `out/shaders/dump/` with XenosRecomp on the Mac (SPIR-V, GLSL, DKSH) into the renderer's shader
+   table, plus the two splash shaders (from the run 6 capture). Goal: the main menu drawn.
+2. Later: Ultimate Edition disc 2 (Awakening + DLC).
 
 ## Open questions
 
