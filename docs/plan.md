@@ -15,7 +15,7 @@ renderer) on deko3d for the GPU, the SDK's Xbox 360 runtime for the rest.
 | Engine | BioWare **Eclipse**, not UE3: ERF/RIM containers, GFF data, NWScript-derived scripts |
 | Audio | **FMOD** (`.fsb` banks, 1,747 files): XMA goes through the SDK's decoder |
 | Video | **Bink** (`.bik`, 43 files): decoded on the CPU by the game's own linked code |
-| Shaders | `packages/core/data/shaders.erf` (534 KB) and per-area `*.gpu.rim` (3,717 files), not yet opened |
+| Shaders | `packages/core/data/shaders.erf` (534 KB): 499 compiled Xenos shaders (see Status); `*.gpu.rim` (3,717 files) are textures |
 
 The XDK sits between Banjo-Kazooie N&B (7645, the device layout Renut was written for) and ME2 (8955, Lazarus). The
 D3D device layout should be close to both; every offset still has to be read from DAO's own code
@@ -146,15 +146,31 @@ passing `-nostdinc++ -isystem <SDK>/usr/include/c++/v1` fixes it.
     check in phase 5: that every TU7 file is read from `packages/core/patch/`.
   - The shader preparation screen shows for 0.5 s (no game shaders yet), then the game starts.
 
+- 2026-12-28, branch `shader-survey`: **where DAO's shaders are, and in what form.**
+  - All of the game's shaders but two ship **compiled** in `packages/core/data/shaders.erf`: an ERF V2.1 archive
+    (ASCII magic, the file count at 0x10, 44-byte entries from 0x20: name[32], offset, stored size, real size,
+    little-endian) of 499 zlib-compressed `.fxo` files, 367 `*.psh.fxo` and 132 `*.vsh.fxo`. Each unpacks to the
+    standard Xbox 360 shader container (0x102A1100 pixel / 0x102A1101 vertex, big-endian), the very blob
+    `CreateVertexShader` / `CreatePixelShader` receive: Xenos microcode, 476 KB in all, the input XenosRecomp takes.
+    460 are unique (39 names share a container). 498 pass the runtime's layout checks (`tools/deko/container_check.h`);
+    `blendterrain.vsh.fxo` (48 bytes of microcode) has a vertex header 4 bytes shorter than the check allows, to look
+    at in phase 6.
+  - `tools/dao_extract_shaders.py` writes them in the dump layout of `tools/build_shader_library.sh`
+    (`{vs|ps}_<XXH3-64 of the container>.bin`, as the runtime names a dump) plus `index.tsv`, into
+    `out/shaders/dump/`. **No capture run is needed for them: the whole set converts on the computer from the disc.**
+  - The other two: the **boot splash**'s vertex and pixel shaders are HLSL source in the XEX (0x821AE2A8,
+    0x821AE430: a textured quad, `smpSplash` and `vPulseModifier`), compiled at run time by the D3DX compiler linked
+    into the game (`vs_3_0` / `ps_3_0`). To provide them ahead of time in phase 6 (hand-written, or their microcode
+    supplied for the compile call), since nothing may be compiled during play.
+  - `*.gpu.rim` (3,717 files, 843 MB) hold `.xds` textures, not shaders. The UTF-16 `ERF V2.0` archives
+    (`scripts.erf`, `designerscripts.*`) hold scripts. `.fxa` files are facial animation.
+
 ## Next steps
 
-1. Merge `app-build-dao` into `main`.
-2. Look inside `shaders.erf` and a `.gpu.rim`: compiled shader code on disc, or HLSL compiled at run time? This
-   decides how much of the shader pipeline (phase 6) can be done before the renderer works.
-3. Phase 5: DAO's 35 Direct3D functions and device layout (adapt `tools/me2_renut_hooks.py`), then the 290 hook sites.
-4. Phase 6: ERF/RIM reader, shader collection and conversion on the computer.
-5. Later: Ultimate Edition disc 2 (Awakening + DLC).
+1. Phase 5: DAO's 35 Direct3D functions and device layout (adapt `tools/me2_renut_hooks.py`), then the 290 hook sites.
+2. Phase 6: convert `out/shaders/dump/` with XenosRecomp on the Mac (SPIR-V, GLSL, DKSH), and the two splash shaders.
+3. Later: Ultimate Edition disc 2 (Awakening + DLC).
 
 ## Open questions
 
-- Where DAO's shaders really are (`shaders.erf`, the `.gpu.rim` files) and in what form.
+- `blendterrain.vsh.fxo`'s short vertex header: what XenosRecomp makes of it.
