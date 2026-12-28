@@ -141,14 +141,27 @@ class DaoApp : public rex::ReXApp {
            "renut_gpu_backend = \"vulkan\"\n"
 #endif
            "input_xbox_layout = true\ndao_shared_input = true\nlicense_mask = 0xFFFFFFFF\n"
-           "sa2_renut_msaa = 0\nswitch_profile_report = true\nswitch_profile_stacks = false\n"
+           "sa2_renut_msaa = 0\nswitch_profile_report = true\n"
            // A and B as the Switch names them (the Switch's A confirms, as the 360's A); X and Y stay by position.
            "input_p1_a = \"A\"\ninput_p1_b = \"B\"\ninput_p2_a = \"A\"\ninput_p2_b = \"B\"\n"
            "sa2_render_height_handheld = 360\nsa2_render_height_docked = 360\n"
            // DAO's data is 6.5 GB, over FAT32's 4 GB file limit, so the console's single-file pack builder always
            // gives up, after 90 s of listing the folder (run 1, 2026-12-28). A split pack built on the computer
            // (tools/build_asset_pack.py --split-mb) is still mounted when present: asset_pack stays on.
-           "asset_pack_build = false\n";
+           "asset_pack_build = false\n"
+           // ME2's watch marks (me2_renut_watch_chunks): a draw's device delta compares only the 64-byte chunks that
+           // ME2's D3D writers marked, instrumented by tools/watch_marks.py from app/watch_writers.txt, ME2's function
+           // list. DAO's code has no marks, so the render thread's device kept each frame's first draw's shaders,
+           // targets and textures for the whole frame: the splash and the movies (one of each a frame) drew, the main
+           // menu (run 9: 32 UI draws on the frame's first, the EDRAM reload's, vertex shader and no colour target)
+           // came out black. Off: every delta compares the chunks the render thread reads (sa2-nx's way).
+           "me2_renut_watch_chunks = false\n"
+           // Phase 6 diagnostics (runs 8-11, 2026-12-28). Every draw of two menu frames ([drawlog], 45 s after the
+           // first draw: the menu starts 31-38 s after it). Run 11: the freeze entering character creation (run 10:
+           // Eclipse::Update at 100 % CPU, no Swap) by CPU stack samples in rex_profile.log, and every draw's rebuilt
+           // device checked against a whole copy (the menu's garbled text: a constant change missed?).
+           "banjo_renut_diag_draw_log_s = 45\n"
+           "switch_profile_stacks = true\nsa2_renut_snapshot_deltas_verify = true\n";
   }
 
   void OnPostInitLogging() override {
