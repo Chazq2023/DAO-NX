@@ -34,6 +34,7 @@ inline constexpr GuestCodeGuard kGuestCodeGuards[] = {
   {0x82D949C8u, 64u, 0x34C12C7Eu, "VertexDeclaration_Init"},
   {0x82D97568u, 64u, 0x05EC6335u, "D3DVertexShader_Bind"},
   {0x82D8F860u, 64u, 0x8140955Eu, "D3DResource_Destroy"},
+  {0x82D90D28u, 64u, 0x55FD8551u, "D3DQuery_GetData"},
   {0x82D8E718u, 64u, 0xCA588FD3u, "DeviceAlloc"},
   {0x82DA4790u, 64u, 0x68F94BD5u, "CreateDevice_InitFields"},
   {0x82D8E768u, 64u, 0xAD5526F6u, "HardwarePM4Snippets"},

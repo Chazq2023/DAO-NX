@@ -102,6 +102,11 @@ MAP = [
     # Direct3D_CreateDevice's device block: (size, alignment) -> the aligned device, the raw block at device - 4
     # (sub_82D8E6C0, attributes 0x24800000), zeroed.
     (0x82D8E718, 'DeviceAlloc', [r'bl 0x82d8e6c0', r'bl 0x82a94630', r'#max 20']),
+    # IDirect3DQuery9::GetData(query, pData, size, flags) (2026-12-28, phase 6): type +4 (9 occlusion, 10 screen
+    # extent), fence +24; an occlusion query sums the GPU's ZPASS counts once its fence has passed and answers S_FALSE
+    # while they still hold D3D's 0xFFFFFEED (-275). ME2's was sub_82A906E0.
+    (0x82D90D28, 'D3DQuery_GetData', [r'cmpwi cr6,r11,9', r'cmpwi cr6,r11,10', r'cmpwi cr6,r10,-275',
+                                      r'lbz r\d+,10941\(r3\)', r'bl {KickOff}']),
 ]
 
 # The functions DAO's Renut hooks replace or call, in me2_hook_map.h's order: (map entry, guard name). The guard is an
@@ -121,7 +126,7 @@ HOOKED = [
     ('D3DDevice_BeginTiling', 'D3DDevice_BeginTiling'), ('D3DDevice_EndTiling', 'D3DDevice_EndTiling'),
     ('XGRegisterVertexShader', 'XGRegisterVertexShader'), ('XGRegisterPixelShader', 'XGRegisterPixelShader'),
     ('VertexDeclaration_Init', 'VertexDeclaration_Init'), ('D3DVertexShader_Bind candidate', 'D3DVertexShader_Bind'),
-    ('D3DResource_Destroy', 'D3DResource_Destroy'),
+    ('D3DResource_Destroy', 'D3DResource_Destroy'), ('D3DQuery_GetData', 'D3DQuery_GetData'),
     # Called by the CreateDevice hook (the hardware path's steps that only build device state).
     ('DeviceAlloc', 'DeviceAlloc'), ('CreateDevice_InitFields', 'CreateDevice_InitFields'),
     ('HardwarePM4Snippets', 'HardwarePM4Snippets'), ('DeferredWorkQueue', 'DeferredWorkQueue'),

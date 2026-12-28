@@ -34,6 +34,14 @@
 
 // me2-nx-deko (2026-10-27): with the final pass at a finer scale than the scene (me2_renut_ui_height_*), its tonemap
 // reads the HDR scene through FSR 1 EASU instead of stretching it bilinearly.
+// DAO-NX (2026-12-28, phase 6): a tiled texture whose pages the store cards found written is hashed whole, not by
+// SampleHash's ends and eight 64-byte spans. DAO's menu text came out as noise in run 11: a glyph cache the CPU fills a
+// glyph at a time (a few hundred bytes between the spans) kept the copy uploaded first. With the cards on, only a
+// written texture is hashed at all, so the whole hash costs what the upload it decides on costs anyway.
+REXCVAR_DEFINE_BOOL(dao_renut_tiled_whole_hash, true, "DAO/Renderer",
+                    "A tiled texture written since its last check is hashed whole (with banjo_renut_store_cards), "
+                    "so a small CPU write between the sampled spans is uploaded")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(me2_renut_ui_fsr, true, "ME2/Renderer",
                     "With the final pass (tonemap, HUD) finer than the scene (me2_renut_ui_height_*): upscale the scene "
                     "for it with AMD FSR 1 EASU instead of a bilinear stretch. Read at start")
@@ -1973,7 +1981,10 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
       RefreshLinearLocked(t, fetch);
     } else {
       const uint64_t t0 = NowUs();  // me2-nx-deko (2026-10-31): the upload work, timed
-      const uint64_t hash = CheckedHash(fetch, t, true);  // banjo-nx (2026-10-19, render-thread proposal 1)
+      // DAO-NX (2026-12-28): dao_renut_tiled_whole_hash (see the cvar).
+      static const bool whole_hash =
+          REXCVAR_GET(dao_renut_tiled_whole_hash) && banjo::renut_gpu::StoreCardsOn();
+      const uint64_t hash = CheckedHash(fetch, t, !whole_hash);  // banjo-nx (2026-10-19, render-thread proposal 1)
       bool worked = false;
       if (!t.uploaded || hash != t.content_hash) {
         worked = true;
@@ -1983,6 +1994,13 @@ TextureBinding BindTextureLocked(u32 texture_va, const TextureFetch &device_fetc
         } else {
           if (t.uploaded) ++g_stream_stats.changed_whole;
           else ++g_stream_stats.new_whole, g_stream_stats.bytes_whole += TextureBytes(t);
+          if (t.uploaded) {  // DAO-NX (2026-12-28): which tiled textures the CPU changes after their first upload
+            static uint32_t logged = 0;
+            if (logged++ < 40)
+              RGPU_INFO("[tex-change] frame {}: tiled texture {:08X} ({}x{} format {}, {} levels) changed after its "
+                        "upload: uploaded again whole",
+                        g_frame, texture_va, t.width, t.height, u32(fetch.Format()), t.mip_levels);
+          }
           t.resident_from = 0;  // whole: any queued levels are moot (StreamPumpLocked drops the entry)
           t.stream_id = 0;
           // me2-nx-deko (2026-11-06): an HD icon whose guest bytes changed is made again at the guest's size first.
