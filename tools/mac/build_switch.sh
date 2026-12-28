@@ -11,7 +11,7 @@
 #   DEV=1 (default)  no LTO: links in minutes. DEV=0: LTO, the release build (out/nx, much longer link).
 #   JOBS (default 6) parallel compiles: each GCC job on the generated code takes 1-2 GB; this Mac has 16 GB.
 #   LTO_JOBS (default 6) parallel LTO partitions (DEV=0 only).
-#   DAO_RENUT_GAME_HOOKS (default OFF) Renut's Direct3D hooks; ON only with DAO's own hook map.
+#   DAO_RENUT_GAME_HOOKS (default ON)  Renut's Direct3D hooks on DAO's own Direct3D; OFF: milestone 1's renderer-only build.
 #
 # Output: out/sd/switch/dao-nx/dao.nro (copy the folder to the SD card's /switch/), and the unstripped ELF in
 # out/deployments/<sha256 of the NRO>/dao.elf for reading crash stacks. Build log: <build dir>-build.log.
@@ -22,7 +22,7 @@ ROOT=$(cd "$(dirname "$0")/../.." && pwd)
 . "$ROOT/tools/mac/env.sh"
 JOBS=${JOBS:-6}
 LTO_JOBS=${LTO_JOBS:-6}
-HOOKS=${DAO_RENUT_GAME_HOOKS:-OFF}
+HOOKS=${DAO_RENUT_GAME_HOOKS:-ON}
 if [ "${DEV:-1}" = 1 ]; then BUILD="$ROOT/out/nx-dev"; LTO=OFF; else BUILD="$ROOT/out/nx"; LTO=ON; fi
 OUT_SD="$ROOT/out/sd/switch/dao-nx"
 
@@ -36,17 +36,21 @@ check_inputs() {
     cp -p "$ROOT/tools/nx/ffmpeg_config.h" "$ROOT/sdk/thirdparty/FFmpeg/config.h"
   # Renut's table of the game's shaders. Until DAO's shader pipeline makes the real one (docs/plan.md, phase 6), an
   # empty table in the renderer's layout (kShaderCacheLayout, gpu/shaders/shader_cache.h): every lookup finds nothing.
+  # Rewritten (only when it changes) while it is this script's own placeholder; a real table is never touched.
   local cache="$ROOT/app/out/renut_switch_release/shader_cache_switch.cpp"
-  if [ ! -f "$cache" ]; then
+  local marker="// Written by tools/mac/build_switch.sh: an EMPTY shader table"
+  if [ ! -f "$cache" ] || head -1 "$cache" | grep -qF "$marker"; then
     mkdir -p "$(dirname "$cache")"
     local layout
     layout=$(sed -nE 's/^constexpr uint32_t kShaderCacheLayout = ([0-9]+);/\1/p' \
       "$ROOT/app/src/renut_engine/gpu/shaders/shader_cache.h")
-    cat > "$cache" <<EOF
-// Written by tools/mac/build_switch.sh: an EMPTY shader table (no game shaders converted yet).
+    cat > "$cache.new" <<EOF
+$marker (no game shaders converted yet).
 #include "shader_cache.h"
 ShaderCacheEntry g_shaderCacheEntries[1] = {};
 const size_t g_shaderCacheEntryCount = 0;
+ShaderLiteral g_shaderLiterals[1] = {};
+ShaderVertexInput g_shaderVertexInputs[1] = {};
 const uint32_t g_shaderCacheLayout = $layout;
 extern "C" const uint8_t g_compressedSpirvCache[1] = {0};
 const size_t g_spirvCacheCompressedSize = 0;
@@ -55,7 +59,10 @@ const uint8_t g_compressedDxilCache[1] = {0};
 const size_t g_dxilCacheCompressedSize = 0;
 const size_t g_dxilCacheDecompressedSize = 0;
 EOF
-    echo "build_switch: no game shader table yet: wrote an empty one (layout $layout)"
+    if cmp -s "$cache.new" "$cache"; then rm -f "$cache.new"; else
+      mv "$cache.new" "$cache"
+      echo "build_switch: no game shader table yet: wrote an empty one (layout $layout)"
+    fi
   fi
 }
 

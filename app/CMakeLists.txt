@@ -36,15 +36,12 @@ if(TARGET sa2_codegen)
                 "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../tools/post_codegen.py")
 endif()
 
-# DAO-NX (2026-12-28): Renut's hooks are at Mass Effect 2's addresses. Off, the renderer runs (deko3d, overlay,
-# presenter) without taking over any guest function (src/renut_engine/gpu/banjo_renut_select.h); on once they point at
-# DAO's own Direct3D (docs/plan.md, phase 5). Every target of this folder gets it, the renderer's object library too.
-option(DAO_RENUT_GAME_HOOKS "Renut's Direct3D hooks take over the game's functions (needs DAO's hook map)" OFF)
-if(DAO_RENUT_GAME_HOOKS)
-    add_compile_definitions(RENUT_GAME_HOOKS=1)
-else()
-    add_compile_definitions(RENUT_GAME_HOOKS=0)
-endif()
+# DAO-NX (2026-12-28): Renut's hooks take over DAO's own Direct3D (phase 5: tools/dao_d3d_map.py, dao_hook_map.h, the
+# hooks in src/renut_engine/gpu/d3d/hooks). Off, the renderer runs (deko3d, overlay, presenter) without taking over any
+# guest function (src/renut_engine/gpu/banjo_renut_select.h), as milestone 1 did.
+# Only the renderer's object library and the app get it (below, after they exist), not the generated code: switching
+# it rebuilds the renderer alone.
+option(DAO_RENUT_GAME_HOOKS "Renut's Direct3D hooks take over the game's functions (DAO's hook map)" ON)
 
 set(MGR_SOURCES
     dao_src/dao_main.cpp
@@ -207,6 +204,11 @@ if(MGR_RENUT_RENDERER)
     target_include_directories(sa2 PRIVATE "${REXSDK_DIR}/thirdparty/stb")
     include(cmake/mgr_renut_gpu.cmake)
 endif()
+foreach(_dao_hooks_target IN ITEMS sa2 mgr_renut_gpu)
+    if(TARGET ${_dao_hooks_target})
+        target_compile_definitions(${_dao_hooks_target} PRIVATE RENUT_GAME_HOOKS=$<BOOL:${DAO_RENUT_GAME_HOOKS}>)
+    endif()
+endforeach()
 
 if(REXGLUE_PLATFORM_SWITCH)
     # The toolchain reserves a zero native-TLS prefix for libnx thread-name

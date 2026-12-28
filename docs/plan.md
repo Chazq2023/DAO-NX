@@ -109,9 +109,9 @@ passing `-nostdinc++ -isystem <SDK>/usr/include/c++/v1` fixes it.
   - `app/dao_src/`: DAO's entry point (`dao_main.cpp`: app name `dao`, so `dao.toml` / `dao.log`; the shader
     preparation screen before the guest starts), Switch saves (`dao_switch_save.cpp`, forwarder title ID
     `0144414F4E580000`), stubs. `app/me2_src` is no longer built (kept for reference until DAO has its own versions).
-  - Renut builds with **`DAO_RENUT_GAME_HOOKS=OFF`**: its 290 hook sites are all ME2 (TU2) addresses, which in DAO
-    hold unrelated functions; `banjo_renut_select.h` then declares the originals but overrides nothing. The renderer
-    itself (deko3d, overlay, presenter) still starts. The game is expected to stop at its first GPU fence.
+  - Renut built with **`DAO_RENUT_GAME_HOOKS=OFF`** (until phase 5): its hook sites were all ME2 (TU2) addresses,
+    which in DAO hold unrelated functions; `banjo_renut_select.h` then declares the originals but overrides nothing.
+    The renderer itself (deko3d, overlay, presenter) still starts. The game is expected to stop at its first GPU fence.
   - macOS build chain: `tools/mac/build_deko_tools.sh` (host SPIRV-Cross + uam for the renderer's own shaders),
     `python3 tools/fetch_app_thirdparty.py`, `bash tools/mac/build_switch.sh` (`DEV=1` default: no LTO; output
     `out/sd/switch/dao-nx/dao.nro`, ELF kept in `out/deployments/<sha>/`).
@@ -165,9 +165,45 @@ passing `-nostdinc++ -isystem <SDK>/usr/include/c++/v1` fixes it.
   - `*.gpu.rim` (3,717 files, 843 MB) hold `.xds` textures, not shaders. The UTF-16 `ERF V2.0` archives
     (`scripts.erf`, `designerscripts.*`) hold scripts. `.fxa` files are facial animation.
 
+- 2026-12-28, branch `phase5-d3d-map`: **Renut's hooks on DAO's own Direct3D** (`DAO_RENUT_GAME_HOOKS` now `ON`).
+  - `tools/dao_listing_index.py` indexes the generated listings by guest address (52,457 functions, 4.15 M
+    instructions, each checked against the image's opcode and branch target; cached in `out/listing_index.pkl`).
+    `tools/dao_d3d_map.py` pins every DAO Direct3D function by instructions of its own (a unique match in the
+    statically linked block 0x82D88000-0x82DB0000), checks the render / sampler state tables (0x83224390, 101 entries;
+    0x83224850, 20), and with `--write-header` writes `dao_hook_map.h`: an FNV-1a guard of each hooked or called
+    function's first bytes in the TU7 image, checked once by the CreateDevice hook (38 guards; `KickOff` and
+    `XGRegisterPixelShader` hash exactly as ME2's).
+  - **The 290 "hook sites" were fewer than they looked.** Lazarus never builds `hooks/state.cpp` (N&B's render / sampler
+    state setters at N&B's addresses: the game's own setters write the device shadows the draws read), nor
+    `guest/widescreen.cpp` / `photo_capture.cpp`. ME2's live hooks are the 35 in its guard list; DAO's are 28 hooks plus
+    the 10 functions the CreateDevice hook calls. The other hard-coded addresses in `d3d_native_state.cpp`,
+    `resource.cpp` and `device.cpp` (N&B's state and format tables, caps, Fusion flag, export switches) are only reached
+    from N&B's native hooks, which are never bound.
+  - **Device layout: ME2's** (XDK 8955's, so N&B 0x2E30-0x3387 lies 8 bytes later) at every field read, e.g.
+    allocation 24064, fields 10880/10888/10892/10896/10900/10908/10940-10942, 12444 (indices), 12448 (render targets),
+    12464 (depth), 12536 (stream 0 stride), 12684 (scissor), 12716-12724 / 10932 / 10936 (predication), 12736-13192
+    (tiling), 13232, 13444, 14944 / 14972 (critical sections), 16560 / 16568 (swaps submitted / displayed), 16712,
+    16728 (side buffer, 4800 bytes), 21560 / 21564, 21588 / 21592, 23380 (41 words of -1), 23980.
+  - **Signatures: N&B's where ME2's (8955) dropped arguments** (XDK 8276 is between them):
+    `Direct3D_CreateDevice` takes all six (Adapter, DeviceType, pUnused, BehaviorFlags, pPresentationParameters,
+    ppReturnedDeviceInterface) and returns the device through the last; `DrawIndexedVertices` keeps BaseVertexIndex;
+    `ClearF` passes Stencil (r8) on to its core; `Resolve` keeps DestLevel (r8), DestSliceOrFace (r9) and pParameters,
+    ClearStencil in the tenth argument slot (+92). The rest are ME2's (`BeginIndexedVertices`' nine arguments, the
+    vertex shader bind reading pDecl+28, the ring callback writer's five, the shader objects' +872 / +32 / +24).
+  - The CreateDevice hook (`DaoCreateDevice`, `hooks/device.cpp`) runs DAO's own creation without the GPU: D3D's
+    allocator, the field set-up, then the hardware path's steps that only build device state (PM4 snippets,
+    deferred-work queue, GPR buffers, XenonGpu_Initialize, InitializePresentationParameters, InitializeApiState, the
+    viewport), the kernel's `VdGlobalDevice` slot by process type (0x82000938, or 0x8200093C for type 2). Left out:
+    the engines' and interrupt set-up, the ring buffer, the swap set-up, EDRAM retraining. Device type 2 is left to
+    DAO's code.
+  - The draws and the Swap are plain Renut hooks: in Lazarus ME2's own game code installed those three and handed over.
+  - `RENUT_GAME_HOOKS` only reaches the renderer and the app, not the generated code: switching it rebuilds the
+    renderer alone (the first switch rebuilt everything once).
+
 ## Next steps
 
-1. Phase 5: DAO's 35 Direct3D functions and device layout (adapt `tools/me2_renut_hooks.py`), then the 290 hook sites.
+1. Run 5: the NRO with the hooks on. Expected: the CreateDevice guards match, the render loop no longer spins on an
+   unanswered GPU, frames are presented (black or cleared: no game shaders yet), and the log lists the shaders missing.
 2. Phase 6: convert `out/shaders/dump/` with XenosRecomp on the Mac (SPIR-V, GLSL, DKSH), and the two splash shaders.
 3. Later: Ultimate Edition disc 2 (Awakening + DLC).
 

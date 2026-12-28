@@ -756,11 +756,14 @@ void QueueHostResolve(u32 device, u32 flags, const ClearRect *rect, u32 dest_tex
 // resolves each tile under SetPredication sub_82AA4228 and then ends): BeginTiling and EndTiling are ME2's own too,
 // around the host's tiled targets (SetTilingExtentLocked / SetTilesLocked, as N&B's native hooks above do).
 
-REX_EXTERN(__imp__sub_82A9B2A8);
-REX_EXTERN(__imp__sub_82AA2B30);
-REX_EXTERN(__imp__sub_82AA31F8);
-REX_EXTERN(__imp__sub_82AA4398);
-REX_EXTERN(__imp__sub_82AA46F0);
+// DAO-NX (2026-12-28): DAO's addresses (tools/dao_d3d_map.py; ME2's in parentheses). DAO's Direct3D (XDK 8276) has
+// N&B's signatures where ME2's (8955) dropped arguments: DrawIndexedVertices keeps BaseVertexIndex, ClearF passes its
+// Stencil on to the clear, and Resolve keeps DestLevel, DestSliceOrFace and pParameters. Each hook below reads them so.
+REX_EXTERN(__imp__sub_82D8AAE8);  // (82A9B2A8)
+REX_EXTERN(__imp__sub_82D9A800);  // (82AA2B30)
+REX_EXTERN(__imp__sub_82D9F580);  // (82AA31F8)
+REX_EXTERN(__imp__sub_82DA0718);  // (82AA4398)
+REX_EXTERN(__imp__sub_82DA0A88);  // (82AA46F0)
 
 namespace {
 
@@ -769,8 +772,9 @@ thread_local bool t_me2_in_begin_tiling = false;
 
 // HRESULT D3DDevice_BeginIndexedVertices(D3DDevice*, D3DPRIMITIVETYPE, INT BaseVertexIndex, UINT NumVertices,
 //     UINT IndexCount, D3DFORMAT IndexDataFormat, UINT VertexStreamZeroStride, void **ppIndexData,
-//     void **ppVertexData) [sub_82A9EAB8]: as BeginVertices, with the indices in a scratch of their own; the inline end
-// restores m_pRing from +13444 as BeginVertices' (ME2's `stw r11,13444(r31)`).
+//     void **ppVertexData) [sub_82D9D178; ME2 sub_82A9EAB8]: as BeginVertices, with the indices in a scratch of their own; the inline end
+// restores m_pRing from +13444 as BeginVertices' (ME2's `stw r11,13444(r31)`; DAO's DrawIndexedVerticesUP sub_82D9D690
+// `lwz r11,13444(r31); stw r11,48(r31)`).
 constexpr u32 kIndicesScratchSize = 1u << 20;
 std::mutex g_indices_scratch_mutex;
 std::unordered_map<u32, u32> g_indices_scratch;
@@ -819,29 +823,25 @@ u32 Me2BeginIndexedVertices(u32 device, u32 primitive, u32 base_vertex, u32 num_
 
 }  // namespace
 
-BANJO_RENUT_HOOK_SHARED(sub_82A9EFD0, D3DDevice_DrawVertices_hook);  // D3DDevice_DrawVertices [0x8222CE00] {826BC3B8}
-// void D3DDevice_DrawIndexedVertices(D3DDevice*, D3DPRIMITIVETYPE, UINT StartIndex, UINT IndexCount) [sub_82A9F3C0]:
-// XDK 8955's has no BaseVertexIndex (N&B's and MGR's do): UE3's RHI sub_827DBE38 passes r4-r6 only, and SetIndices
-// sub_82A9DD80 takes the index buffer alone.
-namespace {
-void Me2DrawIndexedVertices_hook(u32 device, u32 primitive, u32 start_index, u32 index_count) {
-  D3DDevice_DrawIndexedVertices_hook(device, primitive, 0, start_index, index_count);
-}
-}  // namespace
-BANJO_RENUT_HOOK_SHARED(sub_82A9F3C0, Me2DrawIndexedVertices_hook);  // [0x82656230] {826BC7D0}
-BANJO_RENUT_HOOK(sub_82A9E5D8, D3DDevice_BeginVertices_hook);  // D3DDevice_BeginVertices [0x8222D2B0] {826BBEF8}
+// The draws are Renut's here too: Lazarus hooked ME2's in its game code (me2_hooks.cpp), which handed over to Renut.
+BANJO_RENUT_HOOK(sub_82D9D730, D3DDevice_DrawVertices_hook);  // D3DDevice_DrawVertices (82A9EFD0) [0x8222CE00] {826BC3B8}
+// void D3DDevice_DrawIndexedVertices(D3DDevice*, D3DPRIMITIVETYPE, INT BaseVertexIndex, UINT StartIndex,
+//     UINT IndexCount) [sub_82D9DB20]: N&B's and MGR's five arguments (the game's sub_82693F80 passes r4-r7). ME2's
+// (82A9F3C0, XDK 8955) had no BaseVertexIndex.
+BANJO_RENUT_HOOK(sub_82D9DB20, D3DDevice_DrawIndexedVertices_hook);  // (82A9F3C0) [0x82656230] {826BC7D0}
+BANJO_RENUT_HOOK(sub_82D9CC98, D3DDevice_BeginVertices_hook);  // D3DDevice_BeginVertices (82A9E5D8) [0x8222D2B0] {826BBEF8}
 
 // BeginIndexedVertices: nine arguments, the ninth (ppVertexData) in the caller's argument words at +84.
-BANJO_RENUT_HOOK_RAW(sub_82A9EAB8) {
+BANJO_RENUT_HOOK_RAW(sub_82D9D178) {  // (82A9EAB8)
   if (g_me2_draw_prepare)
     g_me2_draw_prepare(base, ctx.r3.u32);
   ctx.r3.u64 = Me2BeginIndexedVertices(ctx.r3.u32, ctx.r4.u32, ctx.r5.u32, ctx.r6.u32, ctx.r7.u32, ctx.r8.u32,
                                        ctx.r9.u32, ctx.r10.u32, LoadU32(ctx.r1.u32 + 84));
 }
 
-// The window offset and scissor writer (CDevice*, x1, y1, x2, y2) [sub_82A9B2A8] {826B53A0}: ME2's untiled path, like
+// The window offset and scissor writer (CDevice*, x1, y1, x2, y2) [sub_82D8AAE8; ME2 sub_82A9B2A8] {826B53A0}: ME2's untiled path, like
 // MGR's, writes the registers into the ring without the WindowPacket shadow Renut reads. Mirror those values.
-BANJO_RENUT_HOOK_RAW(sub_82A9B2A8) {
+BANJO_RENUT_HOOK_RAW(sub_82D8AAE8) {
   const u32 device = ctx.r3.u32;
   const u32 words[] = {0u,
       ((ctx.r5.u32 << 16) & 0x3FFF0000u) | (ctx.r4.u32 & 0x3FFFu),
@@ -850,38 +850,35 @@ BANJO_RENUT_HOOK_RAW(sub_82A9B2A8) {
     for (u32 i = 0; i < 3; ++i) packet[i] = words[i];
     Me2WatchMark(device + native::off::WindowOffset, 12);  // me2-nx-deko (2026-11-04): the watched device chunks
   }
-  __imp__sub_82A9B2A8(ctx, base);
+  __imp__sub_82D8AAE8(ctx, base);
 }
 
 // void D3DDevice_ClearF(D3DDevice*, DWORD Flags, const D3DRECT *pRect, const D3DVECTOR4 *pColor, float Z,
-//     DWORD Stencil) [sub_82AA2B30; N&B 0x822811A0] {826BBCF0}: Z in f1 (r7's slot). ME2's ClearF reads no stencil
-// argument: its core sub_82AA2490 takes r3-r6 and f1 only and draws the clear through sub_82AA1F30 without one, and the
-// callers leave r8 unset. The host clear uses stencil 0 (ASSUMPTION, check against the PC Xenos build's clears).
-BANJO_RENUT_HOOK_RAW(sub_82AA2B30) {
+//     DWORD Stencil) [sub_82D9A800; ME2 sub_82AA2B30; N&B 0x822811A0] {826BBCF0}: Z in f1 (r7's slot), Stencil in r8.
+// DAO's ClearF hands r8 to its core sub_82D9A150 (`mr r22,r8`), and D3DDevice_Clear sub_82D9A928 passes its Stencil
+// there (ME2's read no stencil argument, and its host clear used 0).
+BANJO_RENUT_HOOK_RAW(sub_82D9A800) {
   const u32 device = ctx.r3.u32, flags = ctx.r4.u32, rect_va = ctx.r5.u32, color_va = ctx.r6.u32;
   ClearRect rect;
   const bool has_rect = !t_me2_in_begin_tiling && rect_va && ReadRect(rect_va, rect);
   float color[4] = {0, 0, 0, 0};
   if (color_va)
     ReadVector4(color_va, color);
-  QueueHostClear(device, flags, has_rect ? &rect : nullptr, color, float(ctx.f1.f64), 0);
-  __imp__sub_82AA2B30(ctx, base);
+  QueueHostClear(device, flags, has_rect ? &rect : nullptr, color, float(ctx.f1.f64), ctx.r8.u32);
+  __imp__sub_82D9A800(ctx, base);
 }
 
 // void D3DDevice_Resolve(D3DDevice*, DWORD Flags, const D3DRECT *pSourceRect, D3DBaseTexture *pDestTexture,
-//     const D3DPOINT *pDestPoint, UINT DestLevel, const D3DVECTOR4 *pClearColor, float ClearZ, DWORD ClearStencil)
-//     [sub_82AA31F8; N&B 0x8222D6C8] {826BAD38}: XDK 8955's has no DestSliceOrFace and no pParameters (N&B's and MGR's
-// do). pClearColor in r9 (NULL: D3D's default colour, `cmplwi cr6,r19,0`), ClearZ in f1 (r10's slot, which callers leave
-// unset), ClearStencil in the caller's argument word at +84 (the ninth slot; the depth clear sub_82AA2CF8 takes it).
-BANJO_RENUT_HOOK_RAW(sub_82AA31F8) {
+//     const D3DPOINT *pDestPoint, UINT DestLevel, UINT DestSliceOrFace, const D3DVECTOR4 *pClearColor, float ClearZ,
+//     DWORD ClearStencil, const D3DRESOLVE_PARAMETERS *pParameters) [sub_82D9F580; ME2 sub_82AA31F8; N&B 0x8222D6C8]
+//     {826BAD38}: N&B's eleven arguments. DestLevel in r8, DestSliceOrFace in r9 (rounded down to the GPU's slice group,
+// `andc r4,r20,r11`, as ME2's r8), pClearColor in r10 (NULL: D3D's default colour), ClearZ in f1 (the ninth slot, +84),
+// ClearStencil in the caller's argument word at +92 (the tenth slot; DAO's callers store it there, as sub_82692F68).
+// ME2's (XDK 8955) had no DestLevel and no pParameters: its r8 was the slice, its stencil at +84.
+BANJO_RENUT_HOOK_RAW(sub_82D9F580) {
   const u32 device = ctx.r3.u32, flags = ctx.r4.u32, rect_va = ctx.r5.u32, dest_texture = ctx.r6.u32;
-  // ME2 (2026-11-12, backported from the Dunwall port): r8 is the destination slice / face, not the mip level.
-  // Resolve (sub_82AA31F8, Dunwall's sub_82B0A120 alike) rounds it down to the GPU's slice group (andc), passes that
-  // to the subresource address helper with level 0, and puts the remainder into the copy destination's slice field.
-  // Read as the level, every resolve into a slice or cube face went to slice 0 (Dunwall: the colour-grading volume's
-  // 16 slices). Level is always 0 here.
-  const u32 point_va = ctx.r7.u32, dest_level = 0, dest_slice = ctx.r8.u32, color_va = ctx.r9.u32;
-  const u32 clear_stencil = LoadU32(ctx.r1.u32 + 84);
+  const u32 point_va = ctx.r7.u32, dest_level = ctx.r8.u32, dest_slice = ctx.r9.u32, color_va = ctx.r10.u32;
+  const u32 clear_stencil = LoadU32(ctx.r1.u32 + 92);
   ClearRect rect;
   const bool has_rect = rect_va && ReadRect(rect_va, rect);
   i32 dest_x = 0, dest_y = 0;
@@ -891,12 +888,12 @@ BANJO_RENUT_HOOK_RAW(sub_82AA31F8) {
   }
   QueueHostResolve(device, flags, has_rect ? &rect : nullptr, dest_texture, dest_x, dest_y, dest_level, dest_slice,
                    color_va, float(ctx.f1.f64), clear_stencil);
-  __imp__sub_82AA31F8(ctx, base);
+  __imp__sub_82D9F580(ctx, base);
 }
 
 // void D3DDevice_BeginTiling(D3DDevice*, DWORD Flags, DWORD Count, const D3DRECT *pTileRects,
-//     const D3DVECTOR4 *pClearColor, float ClearZ, DWORD ClearStencil) [sub_82AA4398; N&B 0x822788A0]
-BANJO_RENUT_HOOK_RAW(sub_82AA4398) {
+//     const D3DVECTOR4 *pClearColor, float ClearZ, DWORD ClearStencil) [sub_82DA0718; ME2 sub_82AA4398; N&B 0x822788A0]
+BANJO_RENUT_HOOK_RAW(sub_82DA0718) {
   const u32 device = ctx.r3.u32, count = ctx.r5.u32, rects_va = ctx.r6.u32;
   std::vector<ClearRect> tiles;
   for (u32 i = 0; i < count; ++i) {
@@ -918,16 +915,18 @@ BANJO_RENUT_HOOK_RAW(sub_82AA4398) {
     });
   }
   t_me2_in_begin_tiling = true;
-  __imp__sub_82AA4398(ctx, base);
+  __imp__sub_82DA0718(ctx, base);
   t_me2_in_begin_tiling = false;
 }
 
-// D3D's end of tiling (CDevice*) [sub_82AA46F0]: after the game's per-tile resolves (sub_827DD040); its WorkerDpc
-// callback replays the tiles' ring segment, which is the sink here.
-BANJO_RENUT_HOOK_RAW(sub_82AA46F0) {
+// D3D's end of tiling [sub_82DA0A88; ME2 sub_82AA46F0 (CDevice*)]: after the game's per-tile resolves (DAO's
+// sub_82695A58 resolves each tile, then ends); its worker callback (sub_82DA6798, through the ring callback writer)
+// replays the tiles' ring segment, which is the sink here. DAO's game calls the public D3DDevice_EndTiling (CDevice*,
+// ResolveFlags, ...), which resolves and then queues that callback; only r3 is read here.
+BANJO_RENUT_HOOK_RAW(sub_82DA0A88) {
   const u32 device = ctx.r3.u32;
   FlushDeferredVertices(device);
-  __imp__sub_82AA46F0(ctx, base);
+  __imp__sub_82DA0A88(ctx, base);
   if (!IsRecordingCommandBuffer(device)) {
     render_thread::Queue([] {
       SetTilingExtentLocked(0, 0);
