@@ -12,6 +12,12 @@ facts about the game are in [docs/plan.md](docs/plan.md).
 - The reference port is Lazarus (Mass Effect 2) at `/Users/charlie/Documents/recomp/dao/reference/Lazarus`. Read it
   for how things are done; when code is taken from it, keep its GPL-3.0 and third-party notices.
 - The build host is macOS (Intel, x86_64), not Windows + WSL as in Lazarus.
+- **Every new piece of work starts on a new branch** off `main` (`git switch -c <topic>`); never commit straight to
+  `main`. `main` only moves by merging a branch that builds.
+- Only this repository is ever written to. Lazarus and any other reference repos are read-only: read and copy from
+  them, never change them or run tools inside them.
+- Everything is built on the player's own computer; the Switch only runs the result. Shader compilation may happen
+  before the game starts (on the computer, or once on the console before play), never during play.
 
 ## Tools
 

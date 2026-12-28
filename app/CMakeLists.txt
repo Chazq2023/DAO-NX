@@ -1,9 +1,8 @@
-# Mass Effect 2 (Xbox 360): static recompilation host application with Renut's Direct3D-level renderer (me2-nx-deko,
-# from mgr-nx-deko v0.2.2).
+# Dragon Age: Origins (Xbox 360, title 454108C0, TU7): static recompilation host application with Renut's
+# Direct3D-level renderer. From Lazarus (Mass Effect 2, me2-nx-deko, from mgr-nx-deko v0.2.2).
 #
-# Run tools/codegen.ps1 first: it writes generated/ (including generated/rexglue.cmake) from your own default.xex.
-# Build (from PowerShell, through tools\win\run.ps1):
-#   cmake --preset win-pc -S app && cmake --build out/pc
+# Run tools/mac/codegen.sh first: it writes generated/ (including generated/rexglue.cmake) from your own default.xex.
+# The Switch NRO: tools/mac/build_switch.sh.
 #
 # The SA2 port's full CMake file (native renderer, Switch build, PGO, ...) is kept as CMakeLists.sa2.txt: the Switch
 # and renderer parts come back from there, one at a time, after the first boot.
@@ -37,9 +36,19 @@ if(TARGET sa2_codegen)
                 "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/../tools/post_codegen.py")
 endif()
 
+# DAO-NX (2026-12-28): Renut's hooks are at Mass Effect 2's addresses. Off, the renderer runs (deko3d, overlay,
+# presenter) without taking over any guest function (src/renut_engine/gpu/banjo_renut_select.h); on once they point at
+# DAO's own Direct3D (docs/plan.md, phase 5). Every target of this folder gets it, the renderer's object library too.
+option(DAO_RENUT_GAME_HOOKS "Renut's Direct3D hooks take over the game's functions (needs DAO's hook map)" OFF)
+if(DAO_RENUT_GAME_HOOKS)
+    add_compile_definitions(RENUT_GAME_HOOKS=1)
+else()
+    add_compile_definitions(RENUT_GAME_HOOKS=0)
+endif()
+
 set(MGR_SOURCES
-    me2_src/me2_main.cpp
-    me2_src/me2_switch_save.cpp
+    dao_src/dao_main.cpp
+    dao_src/dao_switch_save.cpp
 )
 # Diagnostic: counting hooks on every function of the Direct3D range (tools/mgr_d3d_census.py writes the source).
 option(MGR_D3D_CENSUS "Count the calls of every Direct3D-range function per frame (diagnostic build)" OFF)
@@ -176,42 +185,11 @@ endif()
 
 if(MGR_RENUT_RENDERER)
     if(NOT MGR_NATIVE_RENDERER)
+        # DAO-NX (2026-12-28): Lazarus listed ~35 files of app/me2_src here (ME2's hooks: Umbra, UE3, PhysX, Wwise,
+        # Scaleform menus, the ME1 import, hot natives). They hook ME2's functions and are left out; DAO's own game
+        # work goes in app/dao_src.
         target_sources(sa2 PRIVATE
-            me2_src/me2_hooks.cpp
-            me2_src/me2_ini_override.cpp
-            me2_src/me2_physx.cpp
-            me2_src/me2_prepass.cpp
-            me2_src/me2_cull_distance.cpp
-            me2_src/me2_material_cache.cpp
-            me2_src/me2_material_params.cpp
-            me2_src/me2_light_test.cpp
-            me2_src/me2_write_census.cpp
-            me2_src/me2_ab_cycle.cpp
-            me2_src/me2_shadow_diag.cpp
-            me2_src/me2_drawlist_diag.cpp
-            me2_src/me2_dynshared.cpp  # me2-nx-deko (2026-11-06): skinned-mesh DrawShared diagnostic
-            me2_src/me2_replay.cpp  # me2-nx-deko (2026-11-06): draw-setup replay, stage 1 (compare mode)
-            me2_src/me2_vsm_light.cpp  # me2-nx-deko (2026-11-07): shadowed point light's uninitialised VSM matrix
-            me2_src/me2_relink.cpp
-            me2_src/me2_crowd_cpu.cpp
-            me2_src/me2_constant_blocks.cpp
-            me2_src/me2_anim_lod.cpp
-            me2_src/me2_cerberus.cpp
-            me2_src/me2_button_icons.cpp
-            me2_src/me2_menu.cpp
-            me2_src/me2_gyro_menu.cpp
-            me2_src/me2_subtitles.cpp
-            me2_src/me2_disc.cpp
-            me2_src/me2_sound_diag.cpp
-            me2_src/me2_startup_movies.cpp
-            me2_src/me2_audio_gate.cpp  # me2-nx-deko (2026-11-07): hold the mixer pass while Wwise's voice is empty
-            me2_src/me2_me1_import.cpp
-            me2_src/me2_me1_le1.cpp  # ME2 (2026-11-14): ME1 Legendary Edition saves for the import
-            me2_src/me2_selection.cpp
-            me2_src/hot/me_hot_guest.cpp
-            me2_src/hot/me_hot_shadow.cpp
-            me2_src/hot/me2_stream_distance.cpp
-            me2_src/me2_sa2_stubs.cpp
+            dao_src/dao_sa2_stubs.cpp
             src/sa2_capture.cpp
             src/profiler/sa2_thread_cycles_pc.cpp
             src/me/sa2_render_mode.cpp
@@ -220,7 +198,7 @@ if(MGR_RENUT_RENDERER)
             src/cpu/sa2_codegen_checks.cpp
             src/cpu/sa2_forms_selfcheck.cpp)
     endif()
-    target_include_directories(sa2 PRIVATE src src/me src/me/native "${REXSDK_DIR}/src/core")
+    target_include_directories(sa2 PRIVATE src src/me src/me/native dao_src "${REXSDK_DIR}/src/core")
     # ME2 (2026-10-31): the native LZX (me2_src/hot/n/n_8279B210.h) uses the SDK's libmspack lzxd (linked through rexruntime).
     target_include_directories(sa2 PRIVATE "${REXSDK_DIR}/thirdparty/libmspack/cabextract/mspack")
     # Linked directly: rexruntime has it PRIVATE, which the PC link does not carry over to sa2 (lzxd_* undefined).
@@ -316,8 +294,8 @@ if(REXGLUE_PLATFORM_SWITCH)
     set_property(SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/generated/default/sa2_register.cpp"
         APPEND PROPERTY COMPILE_OPTIONS -O0)
     set_source_files_properties(generated/default/sa2_register.cpp PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
-    rexglue_switch_add_nro(sa2 NAME "Mass Effect 2" AUTHOR "ME2-NX" VERSION "0.0.1"
-        ICON "${CMAKE_CURRENT_SOURCE_DIR}/icon_me2.jpg")
+    # No ICON: libnx's default icon until DAO-NX has its own (never the game's artwork).
+    rexglue_switch_add_nro(sa2 NAME "Dragon Age: Origins (DAO-NX)" AUTHOR "DAO-NX" VERSION "0.0.1")
 endif()
 
 if(CMAKE_CXX_COMPILER_ID MATCHES "GNU|Clang")

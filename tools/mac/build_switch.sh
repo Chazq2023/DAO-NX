@@ -1,0 +1,103 @@
+#!/bin/bash
+# DAO-NX: builds the Switch NRO on macOS with devkitPro (devkitA64). The macOS counterpart of tools/nx/build_switch.sh,
+# building in place (no copy to a Linux folder: that was for WSL's slow /mnt/c).
+#
+#   bash tools/mac/build_switch.sh [configure|build|all]...      (default: all = configure + build)
+#
+# Needs: app/generated (tools/mac/codegen.sh), sdk/thirdparty (python3 tools/fetch_thirdparty.py), devkitPro in
+# /opt/devkitpro (dkp-pacman -S switch-dev switch-portlibs), cmake/ninja from tools/mac/env.sh.
+#
+# Variables:
+#   DEV=1 (default)  no LTO: links in minutes. DEV=0: LTO, the release build (out/nx, much longer link).
+#   JOBS (default 6) parallel compiles: each GCC job on the generated code takes 1-2 GB; this Mac has 16 GB.
+#   LTO_JOBS (default 6) parallel LTO partitions (DEV=0 only).
+#   DAO_RENUT_GAME_HOOKS (default OFF) Renut's Direct3D hooks; ON only with DAO's own hook map.
+#
+# Output: out/sd/switch/dao-nx/dao.nro (copy the folder to the SD card's /switch/), and the unstripped ELF in
+# out/deployments/<sha256 of the NRO>/dao.elf for reading crash stacks. Build log: <build dir>-build.log.
+#
+# Milestone 1 has no game shaders yet (docs/plan.md, phase 6): the renderer starts with none.
+set -euo pipefail
+ROOT=$(cd "$(dirname "$0")/../.." && pwd)
+. "$ROOT/tools/mac/env.sh"
+JOBS=${JOBS:-6}
+LTO_JOBS=${LTO_JOBS:-6}
+HOOKS=${DAO_RENUT_GAME_HOOKS:-OFF}
+if [ "${DEV:-1}" = 1 ]; then BUILD="$ROOT/out/nx-dev"; LTO=OFF; else BUILD="$ROOT/out/nx"; LTO=ON; fi
+OUT_SD="$ROOT/out/sd/switch/dao-nx"
+
+check_inputs() {
+  [ -f "$ROOT/app/generated/rexglue.cmake" ] || { echo "app/generated missing: bash tools/mac/codegen.sh"; exit 1; }
+  [ -f "$ROOT/sdk/thirdparty/fmt/CMakeLists.txt" ] || { echo "sdk/thirdparty incomplete: python3 tools/fetch_thirdparty.py"; exit 1; }
+  [ -f "$DEVKITPRO/libnx/switch.specs" ] || { echo "devkitPro missing in $DEVKITPRO: see docs/plan.md, macOS toolchain"; exit 1; }
+  [ -x "$ROOT/out/deko3d_tools/uam-build/uam" ] || { echo "host shader tools missing: bash tools/mac/build_deko_tools.sh"; exit 1; }
+  # FFmpeg's config.h for Horizon (upstream's says "no config" there); tools/nx/build_switch.sh copied it at sync.
+  cmp -s "$ROOT/tools/nx/ffmpeg_config.h" "$ROOT/sdk/thirdparty/FFmpeg/config.h" ||
+    cp -p "$ROOT/tools/nx/ffmpeg_config.h" "$ROOT/sdk/thirdparty/FFmpeg/config.h"
+  # Renut's table of the game's shaders. Until DAO's shader pipeline makes the real one (docs/plan.md, phase 6), an
+  # empty table in the renderer's layout (kShaderCacheLayout, gpu/shaders/shader_cache.h): every lookup finds nothing.
+  local cache="$ROOT/app/out/renut_switch_release/shader_cache_switch.cpp"
+  if [ ! -f "$cache" ]; then
+    mkdir -p "$(dirname "$cache")"
+    local layout
+    layout=$(sed -nE 's/^constexpr uint32_t kShaderCacheLayout = ([0-9]+);/\1/p' \
+      "$ROOT/app/src/renut_engine/gpu/shaders/shader_cache.h")
+    cat > "$cache" <<EOF
+// Written by tools/mac/build_switch.sh: an EMPTY shader table (no game shaders converted yet).
+#include "shader_cache.h"
+ShaderCacheEntry g_shaderCacheEntries[1] = {};
+const size_t g_shaderCacheEntryCount = 0;
+const uint32_t g_shaderCacheLayout = $layout;
+extern "C" const uint8_t g_compressedSpirvCache[1] = {0};
+const size_t g_spirvCacheCompressedSize = 0;
+const size_t g_spirvCacheDecompressedSize = 0;
+const uint8_t g_compressedDxilCache[1] = {0};
+const size_t g_dxilCacheCompressedSize = 0;
+const size_t g_dxilCacheDecompressedSize = 0;
+EOF
+    echo "build_switch: no game shader table yet: wrote an empty one (layout $layout)"
+  fi
+}
+
+step_configure() {
+  check_inputs
+  mkdir -p "$ROOT/out"
+  cmake -S "$ROOT/app" -B "$BUILD" -G Ninja -DCMAKE_BUILD_TYPE=Release -DMGR_SWITCH_LTO=$LTO \
+    -DMGR_SWITCH_LTO_JOBS=$LTO_JOBS \
+    -DCMAKE_TOOLCHAIN_FILE="$ROOT/tools/switch/cmake/switch-devkitA64.cmake" -DDEVKITPRO="$DEVKITPRO" \
+    -DREXGLUE_SWITCH_NO_NVK=ON \
+    -DMGR_RENUT_RENDERER=ON -DMGR_NATIVE_RENDERER=OFF -DMGR_RENUT_RELEASE_SHADERS=ON \
+    -DREXGLUE_RECOMP_DEBUG_INFO=none -DREXGLUE_BUILD_HOST_TOOLS=OFF \
+    -DPython3_EXECUTABLE="$(command -v python3)" -DPYTHON_EXECUTABLE="$(command -v python3)" \
+    -DBANJO_DEKO3D_SPIRV_CROSS="$ROOT/out/deko3d_tools/spirv-cross-build/spirv-cross" \
+    -DBANJO_DEKO3D_UAM="$ROOT/out/deko3d_tools/uam-build/uam" \
+    -DDAO_RENUT_GAME_HOOKS=$HOOKS \
+    > "$BUILD-configure.log" 2>&1 || { tail -40 "$BUILD-configure.log"; exit 1; }
+  tail -3 "$BUILD-configure.log"
+}
+
+step_build() {
+  check_inputs
+  [ -f "$BUILD/CMakeCache.txt" ] || step_configure
+  # The build's identity in the log's first lines (dao_main.cpp reads it when present; not committed).
+  printf '#define DAO_BUILD_STAMP "%s %s%s"\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
+    "$(git -C "$ROOT" rev-parse --short HEAD)" "$(git -C "$ROOT" diff --quiet || echo '+dirty')" \
+    > "$ROOT/app/dao_src/dao_build_stamp.h"
+  local t0=$(date +%s)
+  cmake --build "$BUILD" --target sa2 -j "$JOBS" > "$BUILD-build.log" 2>&1 ||
+    { grep -n -m 30 -E "error|undefined reference" "$BUILD-build.log"; tail -20 "$BUILD-build.log"; exit 1; }
+  echo "build took $(( $(date +%s) - t0 )) s (JOBS=$JOBS, LTO=$LTO)"
+  # Deploy: the NRO for the SD card, and its unstripped ELF kept by the NRO's hash for crash stacks.
+  local sha
+  sha=$(shasum -a 256 "$BUILD/sa2.nro" | cut -c1-16)
+  mkdir -p "$OUT_SD" "$ROOT/out/deployments/$sha"
+  cp -p "$BUILD/sa2.nro" "$OUT_SD/dao.nro"
+  cp -p "$BUILD/sa2" "$ROOT/out/deployments/$sha/dao.elf"
+  echo "NRO: $OUT_SD/dao.nro ($(du -h "$OUT_SD/dao.nro" | cut -f1)); ELF kept as out/deployments/$sha/dao.elf"
+}
+
+steps=("$@"); [ ${#steps[@]} -eq 0 ] && steps=(all)
+for s in "${steps[@]}"; do
+  if [ "$s" = all ]; then step_configure; step_build
+  else "step_$s"; fi
+done

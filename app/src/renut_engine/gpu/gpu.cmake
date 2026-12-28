@@ -68,6 +68,13 @@ set_target_properties(renut_smolv PROPERTIES POSITION_INDEPENDENT_CODE ON)
 set(RENUT_DXC_BIN_DIR "${RENUT_XENOS_RECOMP_DIR}/thirdparty/dxc-bin/bin/x64")
 if(CMAKE_HOST_WIN32)
     set(RENUT_DXC "${RENUT_DXC_BIN_DIR}/dxc.exe")
+elseif(CMAKE_HOST_APPLE)
+    # DAO-NX (2026-12-28): the macOS build host. dxc-macos (universal x86_64 / arm64) looks for libdxcompiler.dylib in
+    # @executable_path/../lib, which dxc-bin does not have (it is in lib/x64): the same kind of one-file wrapper as
+    # Linux's, with DYLD_LIBRARY_PATH set inside the script (SIP only strips DYLD_* when launching protected binaries).
+    set(RENUT_DXC "${CMAKE_BINARY_DIR}/dxc-macos.sh")
+    file(WRITE "${RENUT_DXC}" "#!/bin/sh\nDYLD_LIBRARY_PATH=\"${RENUT_XENOS_RECOMP_DIR}/thirdparty/dxc-bin/lib/x64\" exec \"${RENUT_DXC_BIN_DIR}/dxc-macos\" \"$@\"\n")
+    file(CHMOD "${RENUT_DXC}" PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE GROUP_READ GROUP_EXECUTE WORLD_READ WORLD_EXECUTE)
 else()
     # The Linux binary finds libdxcompiler through LD_LIBRARY_PATH. me2-nx-deko (2026-10-25): a one-file wrapper, as
     # tools/deko3d_host_shader.py takes --dxc as a single argument (an "env ..." command list split into three).

@@ -113,13 +113,9 @@ add_library(mgr_renut_gpu OBJECT
     "${CMAKE_SOURCE_DIR}/src/renut_engine/sa2_compat/frame_latency.cpp"
     "${CMAKE_SOURCE_DIR}/src/renut_engine/sa2_compat/sa2_compat.cpp"
     # sa2-nx: the game's frames at its presentation interval (the console's vertical blank).
-    "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/sa2_renut_pacing.cpp"
-    # ME2 (2026-10-27): the guest occlusion queries' hooks need Renut's renderer headers (plume), so they build here.
-    "${CMAKE_SOURCE_DIR}/me2_src/me2_occlusion.cpp"
-    # ME2 (2026-11-05): the occlusion rasterizer (me2_occlusion_cpu_source 1).
-    "${CMAKE_SOURCE_DIR}/me2_src/me2_occlusion_raster.cpp"
-    # ME2 (2026-10-31): frame diagnostics (GC timing, frame spikes; reads plume's deko3d counters).
-    "${CMAKE_SOURCE_DIR}/me2_src/me2_frame_diag.cpp")
+    "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/sa2_renut_pacing.cpp")
+# DAO-NX (2026-12-28): Lazarus built ME2's Umbra occlusion hooks, its occlusion rasterizer and its frame diagnostics
+# (me2_src/me2_occlusion*.cpp, me2_frame_diag.cpp) here; they hook ME2 functions and are left out.
 target_include_directories(mgr_renut_gpu PRIVATE
     "${CMAKE_SOURCE_DIR}"
     "${CMAKE_SOURCE_DIR}/src"

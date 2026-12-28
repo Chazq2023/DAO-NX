@@ -58,7 +58,12 @@ Lazarus is GPL-3.0: the imported tree keeps its LICENSE, THIRD_PARTY_NOTICES and
 - **Target: Title Update 7.** Our disc (media `186A1115`) + TU7's `default.xexp` (delta patch 0.0.0.1 → 0.0.7.1,
   image grows to 20,971,520 bytes) + 28 data files under `packages/core/patch/`. The TU zip carries one package per
   media ID; ours is `TU_12K2260_0000004000000.00000000001O1`.
-- **No DLC for now.**
+- **No DLC for now.** End goal (user, 2026-12-28): the **Ultimate Edition's disc 2** (Awakening and the DLC) is part
+  of the final build, so all of it can be played. The discs are **this Origins disc (media `186A1115`) + Ultimate
+  Edition disc 2**: the program stays this disc's `default.xex` + TU7, so the codegen does not change. The Origins
+  disc comes first; disc 2's layout (installed content packages, or a program of its own for Awakening) is still to
+  be looked at. The SDK already mounts DLC packages
+  (Lazarus mounted ME2's 23), which is the likely route.
 - **Build on this Mac** (Intel, macOS 15.1). Free space after clearing Docker images: ~35 GB.
 
 ## macOS toolchain
@@ -100,6 +105,55 @@ passing `-nostdinc++ -isystem <SDK>/usr/include/c++/v1` fixes it.
     analyser gave the rethrow block to the parent function, so the funclet's copy ends in a `REX_FATAL`. Only
     reached if a constructor throws mid-loop; it fails loudly with its address if it ever happens.
 - 2026-12-28: devkitPro installed (devkitA64 gcc 16.2.0, libnx, deko3d, uam, switch-portlibs).
+- 2026-12-28, branch `app-build-dao`, **milestone 1: an NRO that boots and logs.**
+  - `app/dao_src/`: DAO's entry point (`dao_main.cpp`: app name `dao`, so `dao.toml` / `dao.log`; the shader
+    preparation screen before the guest starts), Switch saves (`dao_switch_save.cpp`, forwarder title ID
+    `0144414F4E580000`), stubs. `app/me2_src` is no longer built (kept for reference until DAO has its own versions).
+  - Renut builds with **`DAO_RENUT_GAME_HOOKS=OFF`**: its 290 hook sites are all ME2 (TU2) addresses, which in DAO
+    hold unrelated functions; `banjo_renut_select.h` then declares the originals but overrides nothing. The renderer
+    itself (deko3d, overlay, presenter) still starts. The game is expected to stop at its first GPU fence.
+  - macOS build chain: `tools/mac/build_deko_tools.sh` (host SPIRV-Cross + uam for the renderer's own shaders),
+    `python3 tools/fetch_app_thirdparty.py`, `bash tools/mac/build_switch.sh` (`DEV=1` default: no LTO; output
+    `out/sd/switch/dao-nx/dao.nro`, ELF kept in `out/deployments/<sha>/`).
+  - The NRO uses libnx's default icon: never the game's artwork in the repository.
+  - **First NRO built** (2026-12-28, `out/sd/switch/dao-nx/dao.nro`, 74 MB, developer build, no LTO): all 519
+    generated files compiled with devkitA64 and the link had no undefined symbols. The first full compile took about
+    1.5 h on the i7-9750H (JOBS=6); a rebuild after an app change takes under a minute. Fixed on the way: the
+    renderer's host shaders used Linux's `dxc` (now `dxc-macos` on macOS, `gpu.cmake`), and the build had no game
+    shader table yet (`build_switch.sh` writes an empty one, layout 7, until the shader pipeline exists).
+- 2026-12-28, **milestone 1 reached on the console** (runs 1-4, logs in `out/run*/`, never committed).
+  - SD layout: `sdmc:/switch/dao-nx/dao.nro` + `game_root/` (the whole disc without `$SystemUpdate`, TU7's
+    `default.xexp` next to `default.xex`, which the runtime applies at load, and its 25 files in
+    `packages/core/patch/`), 6.5 GB, the largest file 643 MB (FAT32 is fine). Logs in `logs/`, saves in `dao/`, the
+    file index in `cache/`. The first start lists the 9,452 files once (`cache/vfs_index_game_root.bin`).
+  - `asset_pack_build = false` (DAO's built-in config): the console's single-file pack builder spent 90 s listing the
+    folder only to give up, the data being over FAT32's 4 GB limit. A split pack built on the computer
+    (`tools/build_asset_pack.py --split-mb 3072`) would still be mounted: a later load-time optimisation.
+  - Runs 2 and 3 stopped at "Call to invalid or unregistered function" (0x82F1C5A0, then 0x82AC5F40): frameless
+    leaves with no `.pdata` entry, reached only through a pointer (a sort comparator, a vtable slot), that the codegen
+    had folded into the function before them. `tools/find_missed_entries.py` sweeps all code outside `.pdata`, splits
+    it into functions and keeps those whose address is taken (171 vtable slots, 23 lis/addi pointers, the 24
+    `.pdata`-end cases among them), leaving out switch cases after a computed `bctr` and anything with no reference.
+    218 overrides added; the codegen then dropped 16 old entries that were labels inside the new functions (each
+    checked: reached only by branches from its own function).
+  - Run 4 (5.5 min, no crash, ended by closing it): the main thread, `Eclipse::Update`, `Eclipse::Streaming`,
+    `Eclipse::WorkerThread0/1`, audio (mixing, silent) and Bink start; the game reads its data, the TU7 patch files,
+    `guiexport.erf`, and opens the intro movies (`dragon_age_ea_logo.bik`, `edge_logo_withaudio.bik`,
+    `dragon_age_main.bik`). Then **`DragonAge::Render` spins at 99.7 % of a core**: with the game hooks off its
+    Direct3D talks to a GPU that never answers (`VdInitializeRingBuffer` etc. are ignored). Black screen, as expected.
+  - Harmless failed opens: `E:\DAGame\BioWare\Dragon Age\...` (a BioWare developer PC path), `D:\packages\core\override\`
+    and `data\sku.ini` (not on the disc). `UPDATE:\` is not mounted; the TU7 files are found through `D:` anyway. To
+    check in phase 5: that every TU7 file is read from `packages/core/patch/`.
+  - The shader preparation screen shows for 0.5 s (no game shaders yet), then the game starts.
+
+## Next steps
+
+1. Merge `app-build-dao` into `main`.
+2. Look inside `shaders.erf` and a `.gpu.rim`: compiled shader code on disc, or HLSL compiled at run time? This
+   decides how much of the shader pipeline (phase 6) can be done before the renderer works.
+3. Phase 5: DAO's 35 Direct3D functions and device layout (adapt `tools/me2_renut_hooks.py`), then the 290 hook sites.
+4. Phase 6: ERF/RIM reader, shader collection and conversion on the computer.
+5. Later: Ultimate Edition disc 2 (Awakening + DLC).
 
 ## Open questions
 
