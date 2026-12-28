@@ -158,6 +158,11 @@ class DaoApp : public rex::ReXApp {
            "me2_fps_limit = 30\n"
            // DAO's gameplay tonemaps stay final-pass starters when a menu or a save draws after the final pass (run 18).
            "dao_renut_ui_sticky_starters = \"AF92E47DE49CDD63,111D84A75A5C3A56\"\n"
+           // cpu-fight-diag (2026-12-28): when the stack sampler is on (switch_profile_stacks, dao.toml), the three
+           // busiest threads every 1 ms, and the game's file threads whatever their CPU: exact call trees
+           // (logs/rex/rex_stacks.log) and enough samples inside each long frame (dao_frame_diag.cpp). Off, nothing.
+           "switch_profile_stacks_top = 3\n"
+           "switch_profile_stacks_always = \"Eclipse::FileIO,Eclipse::Streaming\"\n"
            // DAO's data is 6.5 GB, over FAT32's 4 GB file limit, so the console's single-file pack builder always
            // gives up, after 90 s of listing the folder (run 1, 2026-12-28). A split pack built on the computer
            // (tools/build_asset_pack.py --split-mb) is still mounted when present: asset_pack stays on.
