@@ -2531,12 +2531,14 @@ HostTexture *UiFxaaSurfaceLocked(uint32_t slot, plume::RenderFormat format, uint
   return &t;
 }
 
-HostTexture *UiEasuSurfaceLocked(const HostTexture *input, plume::RenderFormat format, uint32_t width, uint32_t height,
-                                 RenderScale scale) {
+HostTexture *UiUpscaleScratchLocked(const HostTexture *input, plume::RenderShader *shader, plume::RenderFormat format,
+                                    uint32_t width, uint32_t height, RenderScale scale) {
   auto &s = State();
   plume::RenderCommandList *cmd = Video::CommandListLocked();
-  if (!cmd || !s.fsr_easu_ps || !input || input->slot == kInvalidDescriptor || !width || !height)
+  if (!cmd || !shader || !input || input->slot == kInvalidDescriptor || !width || !height)
     return nullptr;
+  const bool easu = shader == s.fsr_easu_ps.get();
+  const bool bilinear = shader == s.present_ps.get();
   UiSceneTarget &entry = g_ui_scene_targets[uint64_t(3) << 56 | uint64_t(format) << 40 | uint64_t(width) << 20 | height];
   if (entry.target && entry.target->target.slot == kInvalidDescriptor)
     return nullptr;
@@ -2545,7 +2547,7 @@ HostTexture *UiEasuSurfaceLocked(const HostTexture *input, plume::RenderFormat f
     if (!entry.target)
       return nullptr;
     HostTexture &t = entry.target->target;
-    t.texture->setName("renut final pass tonemap (FSR 1 EASU, before RCAS)");
+    t.texture->setName("renut final pass tonemap (upscaled, before RCAS)");
     t.render_target = true;
     t.dimension = TextureDimension::Tex2D;
     t.width = width;
@@ -2555,13 +2557,13 @@ HostTexture *UiEasuSurfaceLocked(const HostTexture *input, plume::RenderFormat f
     if (t.slot == kInvalidDescriptor)
       return nullptr;
   }
-  static std::unordered_map<uint32_t, std::unique_ptr<plume::RenderPipeline>> pipelines;
-  auto &pipeline = pipelines[uint32_t(format)];
+  static std::unordered_map<uint64_t, std::unique_ptr<plume::RenderPipeline>> pipelines;
+  auto &pipeline = pipelines[uint64_t(uint32_t(format)) << 32 | (easu ? 1u : bilinear ? 2u : 3u)];
   if (!pipeline) {
     plume::RenderGraphicsPipelineDesc desc;
     desc.pipelineLayout = s.utility_layout.get();
     desc.vertexShader = s.present_vs.get();
-    desc.pixelShader = s.fsr_easu_ps.get();
+    desc.pixelShader = shader;
     desc.primitiveTopology = plume::RenderPrimitiveTopology::TRIANGLE_LIST;
     desc.cullMode = plume::RenderCullMode::NONE;
     desc.renderTargetCount = 1;
@@ -2571,7 +2573,9 @@ HostTexture *UiEasuSurfaceLocked(const HostTexture *input, plume::RenderFormat f
     pipeline = s.device->createGraphicsPipeline(desc);
     if (!pipeline)
       return nullptr;
-    pipeline->setName("renut final pass tonemap (FSR 1 EASU, before RCAS)");
+    pipeline->setName(easu       ? "renut final pass tonemap (FSR 1 EASU, before RCAS)"
+                      : bilinear ? "renut final pass tonemap (bilinear, before RCAS)"
+                                 : "renut final pass tonemap (bicubic, before RCAS)");
   }
   HostTexture &t = entry.target->target;
   TransitionTextureLocked(&t, plume::RenderTextureLayout::COLOR_WRITE);
@@ -2588,8 +2592,17 @@ HostTexture *UiEasuSurfaceLocked(const HostTexture *input, plume::RenderFormat f
   push.sampler_index = kLinearClampSamplerSlot;
   push.param0 = float(width);
   push.param1 = float(height);
-  const EasuPush easu{push, MakeEasuConstants(input->alloc_width, input->alloc_height, width, height)};
-  cmd->setGraphicsPushConstants(0, &easu, 0, sizeof(easu));
+  if (easu) {
+    const EasuPush constants{push, MakeEasuConstants(input->alloc_width, input->alloc_height, width, height)};
+    cmd->setGraphicsPushConstants(0, &constants, 0, sizeof(constants));
+  } else {
+    if (bilinear) {
+      // present_ps: one bilinear sample; param0 = 1 (no output gamma), param1 = 0 (no gamma ramp).
+      push.param0 = 1.0f;
+      push.param1 = 0.0f;
+    }
+    cmd->setGraphicsPushConstants(0, &push, 0, sizeof(push));
+  }
   cmd->drawInstanced(3, 1, 0, 0);
   g_utility_pass_drawn = true;
   entry.frame = g_frame;

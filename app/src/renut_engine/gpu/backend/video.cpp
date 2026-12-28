@@ -57,6 +57,7 @@
 #include "host_shaders/fsr_easu_ps.spirv.h"  // me2-nx-deko (2026-10-27)
 #include "host_shaders/fxaa_ps.spirv.h"  // me2-nx-deko (2026-10-27)
 #include "host_shaders/fsr_rcas_ps.spirv.h"  // DAO-NX (2026-12-28)
+#include "host_shaders/bicubic_ps.spirv.h"  // DAO-NX (2026-12-28)
 #include "host_shaders/depth_restore_ps.spirv.h"  // DAO-NX (2026-12-28)
 #if defined(PLUME_DEKO3D)  // banjo-nx (2026-10-17): the deko3d back end's (tools/deko3d_host_shader.py)
 #include "host_shaders/depth_resolve_ms_ps.deko3d.h"
@@ -73,6 +74,7 @@
 #include "host_shaders/fsr_easu_ps.deko3d.h"  // me2-nx-deko (2026-10-27)
 #include "host_shaders/fxaa_ps.deko3d.h"  // me2-nx-deko (2026-10-27)
 #include "host_shaders/fsr_rcas_ps.deko3d.h"  // DAO-NX (2026-12-28)
+#include "host_shaders/bicubic_ps.deko3d.h"  // DAO-NX (2026-12-28)
 #include "host_shaders/depth_restore_ps.deko3d.h"  // DAO-NX (2026-12-28)
 #endif
 #if defined(_WIN32)
@@ -90,6 +92,7 @@
 #include "host_shaders/fsr_easu_ps.dxil.h"  // me2-nx-deko (2026-10-27)
 #include "host_shaders/fxaa_ps.dxil.h"  // me2-nx-deko (2026-10-27)
 #include "host_shaders/fsr_rcas_ps.dxil.h"  // DAO-NX (2026-12-28)
+#include "host_shaders/bicubic_ps.dxil.h"  // DAO-NX (2026-12-28)
 #include "host_shaders/depth_restore_ps.dxil.h"  // DAO-NX (2026-12-28)
 #endif
 
@@ -308,6 +311,8 @@ bool BuildDepthResolvePipelines(VideoState &s) {
   s.fxaa_ps = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(fxaa_ps), "fxaa_ps");  // me2_renut_fxaa
   // DAO-NX (2026-12-28, renut_fsr_sharpness): FSR 1 RCAS after the final pass's EASU (optional).
   s.fsr_rcas_ps = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(fsr_rcas_ps), "fsr_rcas_ps");
+  // DAO-NX (2026-12-28, me2_renut_ui_upscale 2): the bicubic upscale before RCAS (optional).
+  s.bicubic_ps = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(bicubic_ps), "bicubic_ps");
   // DAO-NX (2026-12-28, dao_renut_edram_depth_reload): a depth target filled from a depth resolve (optional).
   s.depth_restore_ps = CreateHostShader(s.device.get(), RENUT_HOST_SHADER(depth_restore_ps), "depth_restore_ps");
   s.depth_resolve_ps[0] =

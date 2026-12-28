@@ -9,8 +9,10 @@ float4 MeFxaaFetch(float2 position, float2 offset, float2 rcpFrame)
 {
     const float4 c = g_Textures[NonUniformResourceIndex(g_Push.textureIndex)].SampleLevel(
         g_Samplers[NonUniformResourceIndex(g_Push.samplerIndex)], position + offset * rcpFrame, 0.0);
-    const float luma = dot(max(c.rgb, 0.0), float3(0.299, 0.587, 0.114));
-    return float4(c.rgb, sqrt(luma / (1.0 + luma)));
+    // DAO-NX (2026-12-28, gpu-upscale-cost): DAO's FXAA only ever reads the final pass's tonemapped LDR image
+    // (me2_renut_ui_tonemap_low), already perceptual: the plain luma. ME2's sqrt(L / (1 + L)) mapped HDR input, a square
+    // root and a division (the slow special-function unit) on every one of FXAA's reads.
+    return float4(c.rgb, dot(c.rgb, float3(0.299, 0.587, 0.114)));
 }
 
 #define ME_FXAA 1

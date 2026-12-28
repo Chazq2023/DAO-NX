@@ -152,6 +152,9 @@ class DaoApp : public rex::ReXApp {
            "sa2_render_height_handheld = 540\nsa2_render_height_docked = 720\n"
            "me2_renut_ui_height_handheld = 720\nme2_renut_ui_height_docked = 1080\n"
            "me2_renut_ui_upscale = 0\nrenut_fsr_sharpness = 0.2\n"
+           // gpu-upscale-cost (2026-12-28, a test build): L+R+Minus steps the upscale before RCAS, EASU -> bicubic ->
+           // bilinear, so the three can be compared on the console by eye and in the GPU profile.
+           "input_diag_cycle_shortcut = true\ndao_renut_upscale_cycle = true\n"
            // The user's goal is a locked 30 fps: every frame released 1/30 s apart (me2_fps_limit, aligned to the
            // display's refreshes by banjo_display_sync). The game's own pacing reads the presentation interval at ME2's
            // device offset, which DAO's device need not share: its menus ran at 60 fps (run 18).
