@@ -5068,7 +5068,8 @@ void DrawLog(const DrawCall &call, const Geometry &geometry, const ShaderRecord 
 // right after gave the depth of field a flat depth: dialogue blurred whole). After a draw with two colour targets or more,
 // one over a depth target's view, that reads a texture as a depth resolve's words, the depth target is filled from that
 // resolve's float depth (depth_restore_ps; its stencil is left as it is).
-void EdramDepthReloadLocked(const d3d::Device &dev, u32 fetch_mask, const Targets &targets, const PipelineKey &key) {
+void EdramDepthReloadLocked(const GuestDevice &device, u32 texture_mask, const Targets &targets,
+                            const PipelineKey &key) {
   static const bool on = REXCVAR_GET(dao_renut_edram_depth_reload);
   if (!on || targets.color_count < 2)
     return;
@@ -5078,14 +5079,28 @@ void EdramDepthReloadLocked(const d3d::Device &dev, u32 fetch_mask, const Target
       z = DepthTargetOverLocked(targets.colors[i]);
   if (!z || !z->texture || z->samples != plume::RenderSampleCount::COUNT_1)
     return;
+  // The texture read as a depth resolve's words: by the device's fetch constant, or its header's (what the bind reads).
+  const d3d::Device &dev = device.dev();
   HostTexture *d = nullptr;
-  for (u32 r = 0; r < d3d::kTextureFetchSlots && !d; ++r)
-    if (fetch_mask & (1u << r))
-      d = DepthWordsSourceLocked(DeviceTextureFetch(dev, r));
+  for (u32 r = 0; r < d3d::kTextureFetchSlots && !d; ++r) {
+    if (!(texture_mask & (1u << r)))
+      continue;
+    d = DepthWordsSourceLocked(DeviceTextureFetch(dev, r));
+    const u32 texture_va = device.U32(d3d::kDeviceOffsetTextures + r * 4);
+    if (!d && texture_va)
+      if (const auto *header = GuestPtr<const d3d::BaseTexture>(texture_va))
+        d = DepthWordsSourceLocked(TextureFetch::FromHeader(header->Format));
+  }
   auto &s = State();
-  if (!d || d->handed_from == z || !s.depth_restore_ps)
-    return;
   static uint32_t failed = 0;
+  if (!d) {
+    if (LogLimited(failed, 4))
+      RGPU_WARN("[dao] EDRAM depth reload: a draw writes over depth target {:08X}'s view but reads no depth resolve's "
+                "words (texture slots {:08X})", z->guest_va, texture_mask);
+    return;
+  }
+  if (d->handed_from == z || !s.depth_restore_ps)
+    return;
   // The resolve's depth: the image it was handed (a depth view), or its own float target.
   uint32_t slot = kInvalidDescriptor;
   uint32_t source_w = d->alloc_width, source_h = d->alloc_height;
@@ -6476,7 +6491,7 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
   }
   // DAO-NX (2026-12-28, dao_renut_edram_depth_reload): before the fast path's state (it unbinds the draw's).
   if (targets.color_count > 1)
-    EdramDepthReloadLocked(dev, fetch_mask, targets, key);
+    EdramDepthReloadLocked(device, texture_mask, targets, key);  // texture fetch slots (fetch_mask: vertex fetches)
 #if defined(PLUME_DEKO3D)
   // ME2 (me2_renut_draw_fastpath): what a chain draw with only new geometry keeps from this one.
   if (fastpath_on && chain.seq && !call.tessellation && call.primitive != kPointList && !export_count &&
