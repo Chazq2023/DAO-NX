@@ -8,7 +8,7 @@
 //   nothing pauses it.
 // - A choice is only marked until Save, which applies every choice at once (the renderer reads them at its next frame),
 //   writes them into dao.toml (its other lines kept) and closes the menu. Close leaves everything as it was.
-// - The frame counter (dao_show_fps) is its own small window in the top-left corner, over the game.
+// - The frame counter (dao_show_fps) is its own small window in the top-right corner, over the game.
 //
 // The SDK's menus are recorded on the UI thread by Renut's overlay pump (app_integration.cpp, every 16 ms while one
 // exists) and drawn over the finished frame at Present; everything here runs on the UI thread.
@@ -48,7 +48,7 @@
 #include "me/sa2_render_mode.h"
 
 REXCVAR_DEFINE_BOOL(dao_show_fps, false, "DAO",
-                    "Show the frame rate and frame time in the top-left corner (DAO's options menu, L+R+Minus)");
+                    "Show the frame rate and frame time in the top-right corner (DAO's options menu, L+R+Minus)");
 
 REXCVAR_DECLARE(int32_t, dao_renut_shadow_quality);    // renut_engine/gpu/render/graphics_options.cpp
 REXCVAR_DECLARE(double, renut_fsr_sharpness);          // renut_engine/gpu/render/draw.cpp
@@ -209,7 +209,7 @@ bool WriteConfig(const std::filesystem::path& path, const std::vector<std::pair<
   return true;
 }
 
-// The frame counter: the game's frames of the last half second (dao_frame_diag.cpp), top-left, ignoring input.
+// The frame counter: the game's frames of the last half second (dao_frame_diag.cpp), top-right, ignoring input.
 class FrameCounterDialog final : public rex::ui::ImGuiDialog {
  public:
   explicit FrameCounterDialog(rex::ui::ImGuiDrawer* drawer) : ImGuiDialog(drawer) {}
@@ -219,7 +219,8 @@ class FrameCounterDialog final : public rex::ui::ImGuiDialog {
     const frames::Summary f = frames::Latest();
     ImFont* const font = SmallFont(io);
     const float unit = io.DisplaySize.y / 720.0f;
-    ImGui::SetNextWindowPos(ImVec2(12.0f * unit, 10.0f * unit));
+    // Top-right: DAO's party portraits are on the left.
+    ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x - 12.0f * unit, 10.0f * unit), ImGuiCond_Always, ImVec2(1.0f, 0.0f));
     ImGui::SetNextWindowBgAlpha(0.55f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.0f * unit, 5.0f * unit));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 6.0f * unit);
@@ -277,7 +278,7 @@ class OptionsDialog final : public rex::ui::ImGuiDialog {
     ImFont* const font = LargeFont(io);
     ImFont* const small_font = SmallFont(io);
     const float unit = io.DisplaySize.y / 720.0f;
-    const ImVec2 window_size(880.0f * unit, 640.0f * unit);
+    const ImVec2 window_size(920.0f * unit, 640.0f * unit);
     ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Always,
                             ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(window_size);
@@ -302,7 +303,7 @@ class OptionsDialog final : public rex::ui::ImGuiDialog {
     ImGui::Separator();
     ImGui::Spacing();
 
-    const float label_width = 300.0f * unit;
+    const float label_width = 330.0f * unit;  // "Resolution handheld" is ~276 px at 30 px
     const ImVec2 button(118.0f * unit, 52.0f * unit);
 
     Row("Shadows", label_width);
