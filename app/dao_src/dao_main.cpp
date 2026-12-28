@@ -144,7 +144,11 @@ class DaoApp : public rex::ReXApp {
            "sa2_renut_msaa = 0\nswitch_profile_report = true\n"
            // A and B as the Switch names them (the Switch's A confirms, as the 360's A); X and Y stay by position.
            "input_p1_a = \"A\"\ninput_p1_b = \"B\"\ninput_p2_a = \"A\"\ninput_p2_b = \"B\"\n"
-           "sa2_render_height_handheld = 360\nsa2_render_height_docked = 360\n"
+           // Run 16 (the user, run 15: the 360p picture is too blurry): the scene at 540p handheld (render-scale code 4
+           // = 3/4 on deko3d; the one DAO shader that reads the code, the EDRAM reload, says 0.75 too) and 720p docked;
+           // the final pass (tonemap, HUD, menus) stays 720p (me2_renut_ui_height_*), its tonemap upscaled with FXAA +
+           // FSR 1 EASU.
+           "sa2_render_height_handheld = 540\nsa2_render_height_docked = 720\n"
            // DAO's data is 6.5 GB, over FAT32's 4 GB file limit, so the console's single-file pack builder always
            // gives up, after 90 s of listing the folder (run 1, 2026-12-28). A split pack built on the computer
            // (tools/build_asset_pack.py --split-mb) is still mounted when present: asset_pack stays on.
@@ -163,11 +167,11 @@ class DaoApp : public rex::ReXApp {
            // samples in rex_profile.log (run 11 found the occlusion-query freeze by them).
            "banjo_renut_diag_draw_log_s = 45\ndao_diag_draw_log_trace = true\n"
            "banjo_renut_diag_resolve_trace = true\nbanjo_renut_diag_resolve_trace_s = 30\n"
-           "switch_profile_stacks = true\n"
-           // Run 15: the meshes are drawn into DAO's 2x scene target, the only 2x target ME2's renderer was never
-           // given (ME2 draws none), and its two-tile resolve was the deko3d 2D engine's blit of a multisampled image.
-           // The game's 2x targets drawn single-sample here (also less GPU time at 360p). L+R+Minus toggles
-           // dao_diag_keep_resolve: the scene texture as the two tile resolves left it, for the rest of the frame.
+           // switch_profile_stacks (CPU stack samples, run 11's freeze) off from run 16: each report took ~0.8 s of a
+           // CPU-bound console (run 15's rex_stderr.log).
+           // Run 15: the game's 2x targets drawn single-sample (less GPU time and memory). L+R+Minus toggles
+           // dao_diag_keep_resolve: the scene texture as the two tile resolves left it, for the rest of the frame. With
+           // it the meshes showed: the EDRAM reload lost them (its pixel position input, fixed in XenosRecomp for run 16).
            "me2_renut_no_game_msaa = true\n"
            "input_diag_cycle_shortcut = true\ndao_diag_keep_resolve = \"A17D5090:2\"\n";
   }
