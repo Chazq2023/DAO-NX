@@ -163,6 +163,10 @@ class DaoApp : public rex::ReXApp {
            // (logs/rex/rex_stacks.log) and enough samples inside each long frame (dao_frame_diag.cpp). Off, nothing.
            "switch_profile_stacks_top = 3\n"
            "switch_profile_stacks_always = \"Eclipse::FileIO,Eclipse::Streaming\"\n"
+           // cpu-pgo (2026-12-28, run 22's fight at CPU 1224 MHz, 23.4 fps): the game thread Eclipse::Update was 98 %
+           // runnable but on a core only 91 %; the frame waits for it. It gets core 0 alone, the other guest threads
+           // cores 1-2 (Renut's render thread is on core 1). The SDK's xthread.cpp, switch_main_core_thread.
+           "switch_main_core_thread = \"Eclipse::Update\"\n"
            // DAO's data is 6.5 GB, over FAT32's 4 GB file limit, so the console's single-file pack builder always
            // gives up, after 90 s of listing the folder (run 1, 2026-12-28). A split pack built on the computer
            // (tools/build_asset_pack.py --split-mb) is still mounted when present: asset_pack stays on.

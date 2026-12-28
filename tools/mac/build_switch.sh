@@ -15,6 +15,11 @@
 #   BUILD_DIR (default out/nx-dev, or out/nx with DEV=0) the build folder: a second build can compile beside one
 #            that is still linking.
 #   DAO_RENUT_GAME_HOOKS (default ON)  Renut's Direct3D hooks on DAO's own Direct3D; OFF: milestone 1's renderer-only build.
+#   PGO=generate|use (default none), PGO_DIR (default out/pgo/profile): profile-guided builds, as Lazarus's docs/pgo.md.
+#            generate: an instrumented NRO (out/nx-pgogen, no LTO) that writes pgo/sa2_pgo_<N>.stream next to itself
+#            every 2 minutes and on HOME; bash tools/mac/pgo_merge.sh <folder with the streams> turns them into the
+#            profile; use: the build reads it (with DEV=0, the PGO + LTO release). A profile fits only the code it was
+#            recorded with: after a codegen change, record again.
 #
 # Output: out/sd/switch/dao-nx/dao.nro (copy the folder to the SD card's /switch/), and the unstripped ELF in
 # out/deployments/<sha256 of the NRO>/dao.elf for reading crash stacks. Build log: <build dir>-build.log.
@@ -29,6 +34,15 @@ JOBS=${JOBS:-6}
 LTO_JOBS=${LTO_JOBS:-6}
 HOOKS=${DAO_RENUT_GAME_HOOKS:-ON}
 if [ "${DEV:-1}" = 1 ]; then BUILD="$ROOT/out/nx-dev"; LTO=OFF; else BUILD="$ROOT/out/nx"; LTO=ON; fi
+PGO=${PGO:-}
+PGO_DIR=${PGO_DIR:-$ROOT/out/pgo/profile}
+case "$PGO" in
+  "") ;;
+  generate) BUILD="$ROOT/out/nx-pgogen"; LTO=OFF ;;
+  use) [ -d "$PGO_DIR" ] && ls "$PGO_DIR"/*.gcda > /dev/null 2>&1 ||
+         { echo "PGO=use: no profile in $PGO_DIR (bash tools/mac/pgo_merge.sh <streams>)"; exit 1; } ;;
+  *) echo "PGO must be empty, generate or use (got $PGO)"; exit 1 ;;
+esac
 BUILD=${BUILD_DIR:-$BUILD}
 OUT_SD="$ROOT/out/sd/switch/dao-nx"
 
@@ -84,7 +98,7 @@ step_configure() {
     -DPython3_EXECUTABLE="$(command -v python3)" -DPYTHON_EXECUTABLE="$(command -v python3)" \
     -DBANJO_DEKO3D_SPIRV_CROSS="$ROOT/out/deko3d_tools/spirv-cross-build/spirv-cross" \
     -DBANJO_DEKO3D_UAM="$ROOT/out/deko3d_tools/uam-build/uam" \
-    -DDAO_RENUT_GAME_HOOKS=$HOOKS \
+    -DDAO_RENUT_GAME_HOOKS=$HOOKS -DME2_PGO="$PGO" -DME2_PGO_DIR="$PGO_DIR" \
     > "$BUILD-configure.log" 2>&1 || { tail -40 "$BUILD-configure.log"; exit 1; }
   tail -3 "$BUILD-configure.log"
 }
@@ -92,6 +106,15 @@ step_configure() {
 step_build() {
   check_inputs
   [ -f "$BUILD/CMakeCache.txt" ] || step_configure
+  # The PGO mode is kept in the build folder: set it again when it changed (a folder configured before PGO existed
+  # here has no entry, which is the same as none).
+  if ! grep -q "^ME2_PGO:STRING=$PGO\$" "$BUILD/CMakeCache.txt" ||
+     ! grep -q "^ME2_PGO_DIR:PATH=$PGO_DIR\$" "$BUILD/CMakeCache.txt"; then
+    if [ -n "$PGO" ] || grep -q "^ME2_PGO:STRING=." "$BUILD/CMakeCache.txt"; then
+      cmake "$BUILD" -DME2_PGO="$PGO" -DME2_PGO_DIR="$PGO_DIR" > /dev/null
+      echo "build_switch: PGO mode now '${PGO:-none}' in $BUILD"
+    fi
+  fi
   # The build's identity in the log's first lines (dao_main.cpp reads it when present; not committed).
   printf '#define DAO_BUILD_STAMP "%s %s%s"\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" \
     "$(git -C "$ROOT" rev-parse --short HEAD)" "$(git -C "$ROOT" diff --quiet || echo '+dirty')" \
@@ -99,7 +122,7 @@ step_build() {
   local t0=$(date +%s)
   cmake --build "$BUILD" --target sa2 -j "$JOBS" > "$BUILD-build.log" 2>&1 ||
     { grep -n -m 30 -E "error|undefined reference" "$BUILD-build.log"; tail -20 "$BUILD-build.log"; exit 1; }
-  echo "build took $(( $(date +%s) - t0 )) s (JOBS=$JOBS, LTO=$LTO)"
+  echo "build took $(( $(date +%s) - t0 )) s (JOBS=$JOBS, LTO=$LTO, PGO=${PGO:-none})"
   # Deploy: the NRO for the SD card, and its unstripped ELF kept by the NRO's hash for crash stacks.
   local sha
   sha=$(shasum -a 256 "$BUILD/sa2.nro" | cut -c1-16)
