@@ -84,9 +84,11 @@ REXCVAR_DEFINE_INT32(dao_occlusion_frame_wait_us, 3000, "DAO/Renderer",
                      "late read answers visible")
     .range(0, 100000)
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
-REXCVAR_DEFINE_BOOL(dao_occlusion_stale_hidden, true, "DAO/Renderer",
+// Round 30 (2026-12-29): on, objects blinked (up to 88 older "hidden" answers a frame); the user, with it off in
+// dao.toml: "That change you made stopped the blinking". Off by default since.
+REXCVAR_DEFINE_BOOL(dao_occlusion_stale_hidden, false, "DAO/Renderer",
                     "A late read whose query the GPU found hidden one issue earlier, when the frame's waits are used "
-                    "up, answers hidden (that older answer) instead of visible")
+                    "up, answers hidden (that older answer) instead of visible (objects blink: off)")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(dao_occlusion_async, true, "DAO/Renderer",
                     "A reader that does not wait gets 'no result yet' (S_FALSE) while its query's GPU result is not "
