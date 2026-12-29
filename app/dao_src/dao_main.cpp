@@ -148,15 +148,14 @@ class DaoApp : public rex::ReXApp {
            // The user's targets (2026-12-28, optimisation phase): the scene at 540p handheld (render-scale code 4 = 3/4
            // on deko3d; the one DAO shader that reads the code, the EDRAM reload, says 0.75 too) and 720p docked; the
            // final pass (tonemap, HUD, menus) at 720p handheld and 1080p docked (me2_renut_ui_height_*), its tonemap
-           // upscaled with FXAA + an upscale (ME2's default 1 was bilinear: the "really blurry" 540p of run 16) and
-           // sharpened with FSR 1 RCAS (renut_fsr_sharpness, 0.2 stops = high).
-           // gpu-fsr-shadows (2026-12-28; the user: "one upscaler + sharpener instead of being able to switch"): the
-           // upscale is Snapdragon GSR 1 (me2_renut_ui_upscale 3; run 25's EASU + RCAS took 5.9 ms of GPU a frame).
+           // upscaled with FXAA + FSR 1 EASU (me2_renut_ui_upscale 0; ME2's default 1 was bilinear: the "really blurry"
+           // 540p of run 16) and sharpened with FSR 1 RCAS (renut_fsr_sharpness, 0.2 stops = high). gpu-fsr-shadows
+           // tried Snapdragon GSR 1 instead (run 26); the user kept FSR (2026-12-29).
            "sa2_render_height_handheld = 540\nsa2_render_height_docked = 720\n"
            "me2_renut_ui_height_handheld = 720\nme2_renut_ui_height_docked = 1080\n"
-           "me2_renut_ui_upscale = 3\nrenut_fsr_sharpness = 0.2\n"
-           // gpu-fsr-shadows: L+R+Minus opens DAO's options menu (dao_options_menu.cpp: shadows, sharpening, render
-           // resolution, frame counter; touch or controller; Save writes them into dao.toml).
+           "me2_renut_ui_upscale = 0\nrenut_fsr_sharpness = 0.2\n"
+           // gpu-fsr-shadows: L+R+Minus opens DAO's options menu (dao_options_menu.cpp: shadows, render resolution,
+           // frame counter; touch or controller; Save writes them into dao.toml).
            "input_app_menu_shortcut = true\n"
            // The user's goal is a locked 30 fps: every frame released 1/30 s apart (me2_fps_limit, aligned to the
            // display's refreshes by banjo_display_sync). The game's own pacing reads the presentation interval at ME2's

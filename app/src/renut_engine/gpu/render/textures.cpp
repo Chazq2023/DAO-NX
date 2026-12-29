@@ -2539,7 +2539,6 @@ HostTexture *UiUpscaleScratchLocked(const HostTexture *input, plume::RenderShade
     return nullptr;
   const bool easu = shader == s.fsr_easu_ps.get();
   const bool bilinear = shader == s.present_ps.get();
-  const bool sgsr = shader == s.sgsr_ps.get();  // gpu-fsr-shadows: its own pipeline (it used bicubic's key, 3)
   UiSceneTarget &entry = g_ui_scene_targets[uint64_t(3) << 56 | uint64_t(format) << 40 | uint64_t(width) << 20 | height];
   if (entry.target && entry.target->target.slot == kInvalidDescriptor)
     return nullptr;
@@ -2559,7 +2558,7 @@ HostTexture *UiUpscaleScratchLocked(const HostTexture *input, plume::RenderShade
       return nullptr;
   }
   static std::unordered_map<uint64_t, std::unique_ptr<plume::RenderPipeline>> pipelines;
-  auto &pipeline = pipelines[uint64_t(uint32_t(format)) << 32 | (easu ? 1u : bilinear ? 2u : sgsr ? 4u : 3u)];
+  auto &pipeline = pipelines[uint64_t(uint32_t(format)) << 32 | (easu ? 1u : bilinear ? 2u : 3u)];
   if (!pipeline) {
     plume::RenderGraphicsPipelineDesc desc;
     desc.pipelineLayout = s.utility_layout.get();
@@ -2576,7 +2575,6 @@ HostTexture *UiUpscaleScratchLocked(const HostTexture *input, plume::RenderShade
       return nullptr;
     pipeline->setName(easu       ? "renut final pass tonemap (FSR 1 EASU, before RCAS)"
                       : bilinear ? "renut final pass tonemap (bilinear, before RCAS)"
-                      : sgsr     ? "renut final pass tonemap (SGSR, before RCAS)"
                                  : "renut final pass tonemap (bicubic, before RCAS)");
   }
   HostTexture &t = entry.target->target;

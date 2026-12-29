@@ -1,6 +1,9 @@
 // DAO-NX (2026-12-28, gpu-fsr-shadows): DAO's options menu. The user: "when the user presses L + R + minus, can we add
 // an overlay with the options available so they can select via touch screen? They select an option and click save";
 // the options they chose: shadow quality, sharpening strength, render resolution, an FPS / frame-time display.
+// 2026-12-29 (the user, after run 26: "revert back to the FSR upscaling + sharpening"): the sharpening row is gone;
+// FSR 1 RCAS stays at high (renut_fsr_sharpness 0.2, BuiltInConfig), and Save takes out the renut_fsr_sharpness line
+// the first menu wrote.
 //
 // - L+R+Minus: the SDK's input driver presses F8 (input_app_menu_shortcut), bound here; pressed again, it closes the
 //   menu without saving.
@@ -51,7 +54,6 @@ REXCVAR_DEFINE_BOOL(dao_show_fps, false, "DAO",
                     "Show the frame rate and frame time in the top-right corner (DAO's options menu, L+R+Minus)");
 
 REXCVAR_DECLARE(int32_t, dao_renut_shadow_quality);    // renut_engine/gpu/render/graphics_options.cpp
-REXCVAR_DECLARE(double, renut_fsr_sharpness);          // renut_engine/gpu/render/draw.cpp
 REXCVAR_DECLARE(int32_t, sa2_render_height_handheld);  // me/sa2_render_mode.cpp
 REXCVAR_DECLARE(int32_t, sa2_render_height_docked);
 
@@ -85,18 +87,8 @@ void PopFont(ImFont* font) {
     ImGui::PopFont();
 }
 
-// Sharpening (renut_fsr_sharpness, AMD's stops after the upscale: 0 = the strongest, each stop halves it).
-constexpr const char* kSharpenNames[4] = {"Off", "Low", "Medium", "High"};
-constexpr double kSharpenStops[4] = {-1.0, 1.2, 0.6, 0.2};
-int SharpenLevel(double stops) {
-  if (stops < 0.0)
-    return 0;
-  int best = 3;
-  for (int i = 1; i < 4; ++i)
-    if (std::abs(stops - kSharpenStops[i]) < std::abs(stops - kSharpenStops[best]))
-      best = i;
-  return best;
-}
+// Keys the first menu (run 26's build) wrote and this one no longer sets: Save takes their lines out.
+constexpr const char* kRetiredKeys[] = {"renut_fsr_sharpness"};
 
 // The render resolutions offered (sa2_render_height_*; the final pass stays at the screen's, 720p / 1080p).
 constexpr int32_t kHandheldHeights[3] = {480, 540, 720};
@@ -104,7 +96,6 @@ constexpr int32_t kDockedHeights[3] = {540, 720, 1080};
 
 struct Choices {
   int shadow = 0;          // dao_renut_shadow_quality: 0 normal, 1 low
-  int sharpen = 3;         // kSharpenNames
   int32_t handheld = 540;  // sa2_render_height_handheld
   int32_t docked = 720;    // sa2_render_height_docked
   bool fps = false;        // dao_show_fps
@@ -112,7 +103,6 @@ struct Choices {
   static Choices Current() {
     Choices c;
     c.shadow = REXCVAR_GET(dao_renut_shadow_quality) == 1 ? 1 : 0;
-    c.sharpen = SharpenLevel(REXCVAR_GET(renut_fsr_sharpness));
     c.handheld = REXCVAR_GET(sa2_render_height_handheld);
     c.docked = REXCVAR_GET(sa2_render_height_docked);
     c.fps = REXCVAR_GET(dao_show_fps);
@@ -123,7 +113,6 @@ struct Choices {
   std::vector<std::pair<std::string, std::string>> Entries() const {
     return {
         {"dao_renut_shadow_quality", fmt::format("{}", shadow)},
-        {"renut_fsr_sharpness", fmt::format("{:.1f}", kSharpenStops[sharpen])},
         {"sa2_render_height_handheld", fmt::format("{}", handheld)},
         {"sa2_render_height_docked", fmt::format("{}", docked)},
         {"dao_show_fps", fps ? "true" : "false"},
@@ -146,7 +135,8 @@ std::string_view LineKey(std::string_view line) {
 }
 
 // Writes 'entries' into the configuration file: a line that sets one of the keys is replaced, the others are added
-// before the first [section] (a key under a section header would belong to it), every other line stays as it was.
+// before the first [section] (a key under a section header would belong to it), a line that sets a kRetiredKeys key is
+// taken out, every other line stays as it was.
 bool WriteConfig(const std::filesystem::path& path, const std::vector<std::pair<std::string, std::string>>& entries,
                  std::string& error) {
   std::vector<std::string> lines;
@@ -155,6 +145,10 @@ bool WriteConfig(const std::filesystem::path& path, const std::vector<std::pair<
     for (std::string line; std::getline(in, line);) {
       if (!line.empty() && line.back() == '\r')
         line.pop_back();
+      const std::string_view key = LineKey(line);
+      if (std::any_of(std::begin(kRetiredKeys), std::end(kRetiredKeys),
+                      [key](const char* retired) { return key == std::string_view(retired); }))
+        continue;
       lines.push_back(std::move(line));
     }
   }
@@ -311,14 +305,6 @@ class OptionsDialog final : public rex::ui::ImGuiDialog {
     ImGui::SameLine();
     Choice("Low & soft##shadow", choices_.shadow == 1, ImVec2(220.0f * unit, button.y), [&] { choices_.shadow = 1; });
 
-    Row("Sharpening", label_width);
-    for (int i = 0; i < 4; ++i) {
-      if (i)
-        ImGui::SameLine();
-      Choice(fmt::format("{}##sharpen", kSharpenNames[i]).c_str(), choices_.sharpen == i, button,
-             [&, i] { choices_.sharpen = i; });
-    }
-
     const bool docked = sa2::render::Docked();
     Row("Resolution TV", label_width, docked);
     for (int i = 0; i < 3; ++i) {
@@ -345,9 +331,9 @@ class OptionsDialog final : public rex::ui::ImGuiDialog {
     ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.7f, 0.66f, 0.6f, 1.0f));
     ImGui::PushTextWrapPos(window_size.x - 28.0f * unit);
     ImGui::TextUnformatted(
-        "Lower resolutions and low shadows run faster. Sharpening works when the resolution is under the screen's "
-        "(720p handheld, 1080p on the TV). The highlighted resolution row is the mode the console is in now. Save "
-        "applies everything at once.");
+        "Lower resolutions run faster; low shadows draw the shadow map at a quarter of its size. Under the screen's "
+        "resolution (720p handheld, 1080p on the TV) the picture is upscaled with FSR. The highlighted resolution row "
+        "is the mode the console is in now. Save applies everything at once.");
     ImGui::PopTextWrapPos();
     ImGui::PopStyleColor();
     if (!error_.empty())
@@ -425,9 +411,8 @@ class OptionsDialog final : public rex::ui::ImGuiDialog {
     const bool written = !g_config_path.empty() && WriteConfig(g_config_path, entries, error);
     if (g_config_path.empty())
       error = "no configuration file";
-    REXLOG_INFO("[dao-options] saved: shadows {}, sharpening {}, handheld {}p, TV {}p, frame rate {}; {}",
-                choices_.shadow ? "low" : "normal", kSharpenNames[choices_.sharpen], choices_.handheld,
-                choices_.docked, choices_.fps ? "shown" : "hidden",
+    REXLOG_INFO("[dao-options] saved: shadows {}, handheld {}p, TV {}p, frame rate {}; {}",
+                choices_.shadow ? "low" : "normal", choices_.handheld, choices_.docked, choices_.fps ? "shown" : "hidden",
                 written ? "written to " + g_config_path.string() : "NOT written: " + error);
     error_ = written ? std::string() : error;
     return written;

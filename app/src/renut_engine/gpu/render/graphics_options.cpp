@@ -30,13 +30,15 @@ REXCVAR_DEFINE_STRING(renut_shadow_resolution, "Resolution", "Nuts&Bolts/Graphic
     .allowed({"Resolution", "1x", "2x", "3x", "4x"});
 // DAO-NX (2026-12-28, gpu-fsr-shadows; the user: "can we implement softer and lower resolution shadows?"): DAO's sun
 // shadow map is one depth target of 792x1586 (A1745BE0 in run 25), drawn at the scene's scale: 594x1190 handheld (3/4),
-// 4.1-4.4 ms of GPU a frame in run 25's fight. Low: 2/3 of the scene's scale (handheld 1/2 = 396x793, docked 2/3 =
-// 528x1057), half the pixels handheld; a lower-resolution map has broader, softer shadow edges. Latched at every Swap
-// (LatchGraphicsOptionsLocked), so DAO's options menu (L+R+Minus) changes it while the game runs.
+// 4.1-4.4 ms of GPU a frame in run 25's fight. Low: a quarter of the console's size, 198x397, in both modes (the
+// user, 2026-12-29, after 1/2 in run 26: "drop it to 0.25x"; render_scale.h code 5 on deko3d; 1/2 on other back ends,
+// which have no 1/4); a lower-resolution map has broader, softer shadow edges. Run 26 at 1/2: 2.5 ms for ~88 draws a
+// frame, ~29 us a draw against run 25's ~25 us at 3/4: the pass costs per object drawn into it more than per pixel.
+// Latched at every Swap (LatchGraphicsOptionsLocked), so DAO's options menu (L+R+Minus) changes it while the game runs.
 // A number, not a string: the menu sets it on the UI thread while the render thread reads it.
 REXCVAR_DEFINE_INT32(dao_renut_shadow_quality, 0, "DAO/Renderer",
-                     "DAO's sun shadow map: 0 = normal (follows the render resolution); 1 = low, at 2/3 of that "
-                     "(fewer pixels to draw, softer edges)")
+                     "DAO's sun shadow map: 0 = normal (follows the render resolution); 1 = low, a quarter of the "
+                     "console's size (fewer pixels to draw, softer edges)")
     .range(0, 1);
 
 REXCVAR_DEFINE_STRING(renut_ambient_occlusion, "Half", "Nuts&Bolts/Graphics",
@@ -123,22 +125,16 @@ bool IsDaoShadowAtlas(const d3d::SurfaceDesc &desc) {
   return d3d::IsDepthFormat(desc.Format) && height >= 1024 && width < height;
 }
 
-// 2/3 of 'resolution', or the largest scale under it (the smallest, 1/2, when none is).
-RenderScale LowShadowScale(RenderScale resolution) {
-  const double target = resolution.Factor() * 2.0 / 3.0 + 1e-6;
-  RenderScale best = resolution, smallest = resolution;
-  double best_factor = 0.0;
-  for (uint32_t c = 0; c < RenderScale::kCount; ++c) {
-    const RenderScale candidate{c};
-    const double factor = candidate.Factor();
-    if (factor <= target && factor > best_factor) {
-      best = candidate;
-      best_factor = factor;
-    }
-    if (factor < smallest.Factor())
-      smallest = candidate;
-  }
-  return best_factor > 0.0 ? best : smallest;
+// 1/4 of the console's size where the back end has that scale (deko3d), else the smallest it has.
+RenderScale LowShadowScale() {
+  RenderScale quarter;
+  if (RenderScale::FromRatio(1, 4, quarter))
+    return quarter;
+  RenderScale smallest;
+  for (uint32_t c = 0; c < RenderScale::kCount; ++c)
+    if (RenderScale{c}.Factor() < smallest.Factor())
+      smallest = RenderScale{c};
+  return smallest;
 }
 
 } // namespace
@@ -184,7 +180,7 @@ RenderScale SurfaceRenderScale(const d3d::SurfaceDesc &desc, RenderScale resolut
       d3d::SurfaceHeight(u32(desc.Size)) <= u32(unscaled))
     return RenderScale{};
   if (g_latched.dao_shadow_low && IsDaoShadowAtlas(desc))
-    return LowShadowScale(resolution);
+    return LowShadowScale();
   return resolution;
 }
 
