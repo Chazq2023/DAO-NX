@@ -319,6 +319,12 @@ REXCVAR_DEFINE_BOOL(banjo_renut_cache_save_quiet, true, "Banjo/Enhancements",
                     "the driver's cache lock, which a compile on the render thread waits for. Same pipelines");
 
 #if REX_PLATFORM_SWITCH
+#if REX_PLATFORM_SWITCH
+// DAO-NX (2026-12-29, A/B 21): the SDK's (core/threading_posix.cpp): while true, the game thread alone on core 0 polls
+// with the yield back-off again.
+extern "C" std::atomic<bool> g_rex_alone_spin_off;
+#endif
+
 // The two contracts with the linked NVK (mesa-switch-main-nfsmw-source: nvk_cmd_buffer.h, struct nvk_switch_dibujo and
 // struct nvk_switch_set4), field for field as banjo-nx's renderer declares them (masseffect_native_draws.cpp; the same
 // definitions, so one type each across the program). Weak: an NVK without them leaves the addresses null.
@@ -396,10 +402,11 @@ REXCVAR_DEFINE_INT32(banjo_renut_ab_target, 0, "Banjo",
                      "banjo_deko3d_gpr32 and 17 banjo_deko3d_skin_once (2026-10-20: the key on; the off half's "
                      "pipelines are built without its constant); 18 banjo_deko3d_eager_kicks; 19 DAO's real occlusion "
                      "queries (off: every query answered visible); 20 the game's anisotropic "
-                     "filtering (off: none). The part is "
+                     "filtering (off: none); 21 the game thread's polling without the yield back-off "
+                     "(switch_main_core_spin; off: the back-off's 100 us sleeps). The part is "
                      "switched off and on every banjo_renut_ab_s seconds; the \"[renut A/B]\" line every 10 s gives "
                      "both halves' frame rate, render thread and GPU time and draws")
-    .range(0, 20);
+    .range(0, 21);
 REXCVAR_DEFINE_INT32(banjo_renut_ab_s, 4, "Banjo", "Renut's renderer: the half-period of banjo_renut_ab_target, in seconds")
     .range(1, 60);
 REXCVAR_DEFINE_BOOL(banjo_renut_push_point_only, true, "Banjo/Enhancements",
@@ -670,6 +677,7 @@ const char *AbName(int target) {
   case 18: return "banjo_deko3d_eager_kicks";
   case 19: return "DAO's real occlusion queries (off: all answered visible)";
   case 20: return "the game's anisotropic filtering (off: none)";
+  case 21: return "the game thread's polling without the yield back-off (off: 100 us sleeps)";
   default: return "none";
   }
 }
@@ -692,6 +700,10 @@ void AbApply(int target, bool on) {
     const int32_t core = REXCVAR_GET(banjo_ring_core);
     if (core >= 0)
       (void)(on ? RexSwitchPinCurrentThreadToCore(int(core)) : RexSwitchUnpinCurrentThread(-1));
+#endif
+  } else if (target == 21) {
+#if REX_PLATFORM_SWITCH
+    g_rex_alone_spin_off.store(!on, std::memory_order_relaxed);  // DAO-NX (2026-12-29): the SDK's MaybeYield reads it
 #endif
   }
 }

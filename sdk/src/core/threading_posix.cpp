@@ -253,6 +253,16 @@ uint32_t current_thread_system_id() {
 // (console 2026-11-06, MSV Strontium Mule load: 73 % of the game thread's waiting in those fence waits).
 extern "C" {
 std::atomic<int> g_rex_yield_no_backoff{0};
+// DAO-NX (2026-12-29): the calling thread runs alone on its core (switch_main_core_thread's game thread on core 0,
+// system/xthread.cpp), so its polling never takes a turn from another guest thread: it yields without the backoff sleep
+// (switch_main_core_spin). The A/B's off half (the app's banjo_renut_ab_target 21) sets g_rex_alone_spin_off.
+std::atomic<bool> g_rex_alone_spin_off{false};
+}
+namespace {
+thread_local bool t_alone_on_core = false;
+}
+extern "C" void RexThreadSetAloneOnCore(bool alone) {
+  t_alone_on_core = alone;
 }
 
 void MaybeYield() {
@@ -263,8 +273,12 @@ void MaybeYield() {
   // thread spent ~60 % of its stack samples yielding while it waited for the render thread, on the cores Renut's render
   // thread and Wwise share. A thread that yields again within 20 us, more than 16 times in a row, is polling: from then
   // on it sleeps thread_yield_backoff_us per call. A lone yield, or the first few of a short wait, is unchanged.
+  // DAO-NX (2026-12-29): not on a thread alone on its core (RexThreadSetAloneOnCore): DAO's game thread polls its jobs
+  // (sub_8262E580) and the render thread's hand-over (sub_825596E0) with a zero-timeout wait and a Sleep(0) a round,
+  // so each round slept 200 us and a wait ended up to that much after its job did.
   static const int32_t backoff_us = REXCVAR_GET(thread_yield_backoff_us);
-  if (backoff_us > 0 && g_rex_yield_no_backoff.load(std::memory_order_relaxed) == 0) {
+  if (backoff_us > 0 && g_rex_yield_no_backoff.load(std::memory_order_relaxed) == 0 &&
+      !(t_alone_on_core && !g_rex_alone_spin_off.load(std::memory_order_relaxed))) {
     thread_local std::chrono::steady_clock::time_point previous{};
     thread_local uint32_t in_a_row = 0;
     const auto now = std::chrono::steady_clock::now();

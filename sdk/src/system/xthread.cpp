@@ -101,6 +101,13 @@ REXCVAR_DEFINE_STRING(switch_main_core_thread, "", "Kernel",
                       "every other guest thread on the process's other cores, from that thread's first wait after it "
                       "is named; empty = off")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// DAO-NX (2026-12-29): that thread, alone on core 0, polls without thread_yield_backoff_us (core/threading_posix.cpp
+// MaybeYield): its waits for the job threads and the render thread's hand-over end as soon as they do.
+REXCVAR_DEFINE_BOOL(switch_main_core_spin, true, "Kernel",
+                    "Switch: the switch_main_core_thread thread, alone on core 0, polls (Sleep(0), zero-timeout waits) "
+                    "with plain yields instead of thread_yield_backoff_us sleeps; false = the back-off as for every "
+                    "other thread")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 // me2-nx-deko (2026-11-06): the host stack of every guest thread. Console heap census of 2026-11-06 (switch_stack_census_s,
 // a whole session: Omega, the Normandy, MSV Strontium Mule with its loads and collections): 32 guest threads x 16 MB =
 // 512 MB of the 3,095 MB heap, the deepest any of them went 27 KB (UE3's game thread; XMA Decoder 20 KB, the render
@@ -119,6 +126,8 @@ REXCVAR_DEFINE_BOOL(ignore_thread_affinities, true, "Kernel",
 #if REX_PLATFORM_SWITCH
 // DAO-NX (2026-12-28, switch_main_core_thread): defined at the end of this file.
 extern "C" uint32_t RexSetGuestThreadCoreLayoutCaller(int main_core, uint32_t others_mask, int others_preferred);
+// DAO-NX (2026-12-29, switch_main_core_spin): core/threading_posix.cpp.
+extern "C" void RexThreadSetAloneOnCore(bool alone);
 namespace {
 // sa2-nx (2026-10-20, RexSetGuestThreadCoreLayout): the guest threads' cores besides the main thread's (0: the
 // process's, as before), and the preferred one among them, for the threads created from then on.
@@ -224,8 +233,11 @@ void ApplyGuestCoreLayoutAtWait() {
     const uint32_t others = uint32_t(RexSwitchProcessCoreMask()) & ~1u;
     if (others) {
       const uint32_t moved = RexSetGuestThreadCoreLayoutCaller(0, others, (others & 4u) ? 2 : __builtin_ctz(others));
+      const bool spin = REXCVAR_GET(switch_main_core_spin);
+      RexThreadSetAloneOnCore(spin);  // DAO-NX (2026-12-29): this thread's own flag
       REXSYS_INFO("[cores] switch_main_core_thread: \"{}\" alone on core 0, the other guest threads on cores {:#x} "
-                  "({} guest threads)", REXCVAR_GET(switch_main_core_thread), others, moved);
+                  "({} guest threads); its polling {}", REXCVAR_GET(switch_main_core_thread), others, moved,
+                  spin ? "yields without the back-off (switch_main_core_spin)" : "backs off as the others'");
     }
     return;  // RexSetGuestThreadCoreLayout applied this thread's own already
   }
