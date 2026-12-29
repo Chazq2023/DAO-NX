@@ -378,6 +378,12 @@ def main():
             # banjo_deko3d_light_branch on (constant 911 = 1, 2026-10-20, an A/B) too, for the pixel shaders that have it
             if prefix == 'ps' and any(cid == 911 for cid, _ in shader[1]):
                 sspecs += [{**s, 911: 1} for s in list(sspecs) if 908 not in s and 910 not in s]
+            # DAO-NX (2026-12-29, round 31): dao_deko3d_exp_spec's constant 913 = 1 too (render/pipeline.h
+            # kKeyNoExpAdjust: the draw's textures have no exponent adjust, nearly every draw), for the pixel shaders
+            # that have it (pass expspec). Both: a draw with an adjust, and every draw while its specialised pipeline is
+            # built, takes the one without it. Lists written before the key bit existed have none, so both are made.
+            if prefix == 'ps' and any(cid == 913 for cid, _ in shader[1]):
+                sspecs += [{**s, 913: 1} for s in list(sspecs)]
             for sspec in sspecs:
                 defines = variant_defines(shader[1], sspec)
                 if (prefix, h, defines) in seen:
