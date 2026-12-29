@@ -6220,6 +6220,23 @@ bool DrawStateLocked(const u8 *device_state, const DrawCall &call, const ReplayC
                   sc.alpha_test_func);
     bias = g_key_bias;
   }
+  // DAO-NX (2026-12-29, round 31, dao_deko3d_exp_spec): no exponent adjust in the texture words of the draw's fetches
+  // (FillTextures, bits 20-25): kKeyNoExpAdjust, the pixel shader's constant 913 (pass expspec drops each fetch's
+  // 2^adjust scale). A reused key keeps it while the words agree; when they do not, the key changes and the pipeline is
+  // looked up again (and the next draw reuses this key).
+  // Pixel shaders that read no texture have no such scale: their keys stay as they were.
+  if (ps && ps->entry && ps->entry->textureFetchMask && ExpSpecOn()) {
+    u32 words = 0;
+    for (u32 m = texture_mask; m; m &= m - 1) {
+      const u32 r = u32(std::countr_zero(m));
+      words |= sc.texture_indices[0][r] | sc.texture_indices[1][r] | sc.texture_indices[2][r];
+    }
+    const u32 want = (words & (0x3Fu << kExpAdjustShift)) ? 0u : kKeyNoExpAdjust;
+    if ((key.reserved & kKeyNoExpAdjust) != want) {
+      key.reserved ^= kKeyNoExpAdjust;
+      reused = false;
+    }
+  }
   if (reuse_on) {
     reuse.bias = bias;
     reuse.seq = hint.seq;

@@ -16,7 +16,8 @@
 // 2026-12-29 (gpu-scene-diag, the user: "we will start with your recommendation"): the frame counter also gives the
 // GPU's time a frame, and a "Performance test" row switches banjo_renut_ab_target between 0 and 19 (gpu-occlusion: real
 // occlusion culling off and on every 4 s; run 27's build hid every queried object instead, and had a "Filtering" test,
-// 20, that showed no cost). Save applies it for this session only: it is never written to dao.toml.
+// 20, that showed no cost). Save applies it for this session only: it is never written to dao.toml. Round 31: a third
+// test, "CPU waits" (21: the game thread's polling with and without the SDK's yield back-off, switch_main_core_spin).
 //
 // 2026-12-29 (the user: "We also wanted to add dynamic resolution", "this should be an on/off toggle in our settings"):
 // a "Dynamic resolution" row (dao_dynamic_resolution, dao_dynamic_resolution.cpp: down to 480p handheld / 540p docked
@@ -120,6 +121,8 @@ struct PerfTest {
 constexpr PerfTest kPerfTests[] = {
     {"Off##perf", 0, "off"},
     {"Culling##perf", 19, "culling (real occlusion culling off and on)"},
+    // Round 31 (2026-12-29): the game thread's waits for its jobs and the render thread without the yield back-off.
+    {"CPU waits##perf", 21, "CPU waits (the game thread's polling back-off on and off)"},
 };
 
 struct Choices {

@@ -93,10 +93,21 @@ REXCVAR_DEFINE_DOUBLE(me2_renut_occlusion_depth_bias_clamp, 2.0e-4, "ME2/Rendere
                       "deko3d: depth bias clamp for visibility tests, independent of colour/character bias")
     .range(0.0, 1.0)
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// DAO-NX (2026-12-29, round 31): render/pipeline.h kKeyNoExpAdjust, tools/deko3d_glsl_opt.py pass expspec.
+REXCVAR_DEFINE_BOOL(dao_deko3d_exp_spec, true, "DAO/Renderer",
+                    "Draws whose textures have no exponent adjust (nearly all) get pixel shaders without the 2^adjust "
+                    "scale of each fetch (constant 913 of the deko3d GLSL); off: the scale is read at every pixel")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 REXCVAR_DECLARE(int32_t, mgr_renut_diag_raster_override);
 
 namespace renut::gpu {
+
+// DAO-NX (2026-12-29, round 31): dao_deko3d_exp_spec (render/pipeline.h kKeyNoExpAdjust).
+bool ExpSpecOn() {
+  static const bool on = REXCVAR_GET(dao_deko3d_exp_spec);
+  return on;
+}
 
 namespace {
 
@@ -489,6 +500,9 @@ std::unique_ptr<plume::RenderPipeline> Build(const PipelineKey &key, const Pipel
   // banjo-nx (2026-10-20, diagnostic): the fur family without its pixel work (constant 912, pass nullps).
   if (key.pixel_shader && banjo::renut_gpu::NullPsOn())
     spec[spec_count++] = plume::RenderSpecConstant(912, 1);
+  // DAO-NX (2026-12-29, round 31): no exponent adjust in the draw's texture words (kKeyNoExpAdjust, pass expspec).
+  if (key.pixel_shader && (key.reserved & kKeyNoExpAdjust))
+    spec[spec_count++] = plume::RenderSpecConstant(913, 1);
   desc.specConstants = spec_count ? spec : nullptr;
   desc.specConstantsCount = spec_count;
   if (REXCVAR_GET(banjo_deko3d_variant_log)) {
@@ -734,7 +748,9 @@ bool DecodeRecord(const char *data, size_t size, Job &job) {
     std::memset(job.key.bool_mask, 0, sizeof(job.key.bool_mask));
     std::memset(job.key.bool_values, 0, sizeof(job.key.bool_values));
   }
-  job.key.reserved &= kKeyDynamicBias;  // a pipeline of the draws that set their bias stays one
+  // DAO-NX (round 31): kKeyNoExpAdjust stays, as the draws make it (off with dao_deko3d_exp_spec).
+  job.key.reserved &= kKeyDynamicBias | (ExpSpecOn() ? kKeyNoExpAdjust : 0u);  // a pipeline of the draws that set
+                                                                               // their bias stays one
   job.hash = HashKey(job.key);
   for (u32 s = 0; s < kMaxVertexStreams; ++s) {
     u8 used;
@@ -1271,7 +1287,7 @@ SpecState SpecialisedPipeline(const PipelineKey &key, uint64_t hash, const HostV
 }
 
 bool Specialised(const PipelineKey &key) {
-  if (key.alpha_func)
+  if (key.alpha_func || (key.reserved & kKeyNoExpAdjust))  // DAO-NX: kKeyNoExpAdjust (constant 913)
     return true;
   for (const uint32_t w : key.bool_mask) {
     if (w)
@@ -1479,6 +1495,7 @@ static plume::RenderPipeline *GetPipelineSlow(const PipelineKey &key, const Pipe
     std::memset(generic.bool_mask, 0, sizeof(generic.bool_mask));
     std::memset(generic.bool_values, 0, sizeof(generic.bool_values));
     generic.alpha_func = 0;  // banjo-nx (banjo_deko3d_alpha_spec): the function read at run time
+    generic.reserved &= ~kKeyNoExpAdjust;  // DAO-NX: the exponent adjusts read at run time (constant 913 at 0)
     plume::RenderPipeline *pipeline = GetPipelineLocked(generic, inputs);
     if (state == SpecState::Pending) {
       SpecPending &p = g_spec_pending[hash];

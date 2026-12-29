@@ -1170,6 +1170,37 @@ def pass_earlyz(text):
 
 
 # ---------------------------------------------------------------------------------------------------------------------
+# pass: expspec — the fetch constants' exponent adjust folded where the draw has none (DAO-NX, 2026-12-29, round 31)
+
+EXPSPEC_DECL = ('#ifndef SPIRV_CROSS_CONSTANT_ID_913\n#define SPIRV_CROSS_CONSTANT_ID_913 0u\n#endif\n'
+                'const uint g_banjoNoExpAdjust = SPIRV_CROSS_CONSTANT_ID_913;\n')
+_EXPSPEC_RE = re.compile(r'exp2\(float\(int\(g_UboShared\.v\[(\d+)u\]\.([xyzw]) << 6u\) >> 26\)\)')
+
+
+def pass_expspec(text):
+    """DAO's translator (reblue XenosRecomp) scales every texel by its fetch constant's exponent adjust:
+    `texture(t, uv) * exp2(float(int(g_UboShared.v[N].c << 6u) >> 26))`, the adjust being bits 20-25 of the fetch's
+    texture word (SharedConstants.texture_indices, render/draw.cpp FillTextures, kExpAdjustShift): a constant load,
+    two shifts, a conversion, an EX2 (quarter rate) and a multiply per component, at every pixel. In DAO 1754 of the
+    pixel shaders' 2779 fetches (63 %) have it, and the adjust is almost always 0. Constant 913 = 1 (render/pipeline.cpp:
+    the key's kKeyNoExpAdjust, set by the draw when no texture word of its fetches has an adjust,
+    dao_deko3d_exp_spec) makes each scale 1.0, which uam folds away with the multiply; its default 0 leaves the shader
+    as it was. Exact: 2^0 is 1.0, and x * 1.0 is x. SvR2007-NX's plainfetch / fetchconv do this for the newer
+    translator's sign / gamma / exponent block, a form DAO's shaders do not have. Pixel shaders only (DAO's vertex
+    shaders have no such fetch); words of texture_indices only (v[0..23])."""
+    if 'SPIRV_CROSS_CONSTANT_ID_913' in text or 'gl_Position' in text:
+        return text
+
+    def rep(m):
+        if int(m.group(1)) * 4 + 'xyzw'.index(m.group(2)) >= 96:
+            return m.group(0)
+        return '((g_banjoNoExpAdjust != 0u) ? 1.0 : ' + m.group(0) + ')'
+    new = _EXPSPEC_RE.sub(rep, text)
+    if new == text:
+        return text
+    return insert_before_main(new, EXPSPEC_DECL)
+
+# ---------------------------------------------------------------------------------------------------------------------
 # pass: gpr32 — the listed shaders get constant 910: compiled with 32 GPRs at most when it is 1
 
 GPR32_LIST = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'gpr32_shaders.txt')
@@ -2015,12 +2046,13 @@ PASSES = [
     ('gpr32', pass_gpr32),
     ('bonesel', pass_bonesel),
     ('aw4', pass_aw4),
+    ('expspec', pass_expspec),  # DAO-NX (2026-12-29, round 31): constant 913, after every other pass
 ]
 DEFAULT = ','.join(name for name, _ in PASSES)
 
 
 # The passes for one stage only.
-STAGE_OF = {'bonesel': 'vert', 'aw4': 'vert', 'lightbranch': 'frag', 'nullps': 'frag', 'gpr32': 'frag', 'earlyz': 'frag', 'txq': 'frag', 'alpha': 'frag', 'alphamask': 'frag', 'earlyhoist': 'frag', 'tess': 'vert', 'vsout': 'vert', 'vszero': 'vert', 'pszero': 'frag'}
+STAGE_OF = {'expspec': 'frag', 'bonesel': 'vert', 'aw4': 'vert', 'lightbranch': 'frag', 'nullps': 'frag', 'gpr32': 'frag', 'earlyz': 'frag', 'txq': 'frag', 'alpha': 'frag', 'alphamask': 'frag', 'earlyhoist': 'frag', 'tess': 'vert', 'vsout': 'vert', 'vszero': 'vert', 'pszero': 'frag'}
 
 
 def optimise(text, passes=DEFAULT, stage=None, name=None):
