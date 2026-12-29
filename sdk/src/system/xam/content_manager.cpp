@@ -954,11 +954,15 @@ X_RESULT ContentManager::InstallContent(const std::filesystem::path& package_pat
     }
   }
 
-  // Compute license mask from STFS header licenses
+  // Compute license mask from STFS header licenses.
+  // DAO-NX (2026-12-29): every licence that is present counts, as on a console. Disc-installed packages (Dragon Age:
+  // Origins' Ultimate Edition) carry one licence, id FFFFFFFFFFFFFFFF ("anyone") with bits 1 and flags 0; testing the
+  // flags gave them mask 0, and the game, whose manifests ask for LicenseMask 0x00000001, would not enable them.
   uint32_t license_mask = 0;
   for (size_t i = 0; i < 0x10; i++) {
-    if (device->header().header.licenses[i].license_flags) {
-      license_mask |= device->header().header.licenses[i].license_bits;
+    const auto& license = device->header().header.licenses[i];
+    if (license.license_flags || license.licensee_id) {
+      license_mask |= license.license_bits;
     }
   }
 

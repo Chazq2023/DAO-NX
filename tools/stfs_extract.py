@@ -101,16 +101,8 @@ class Stfs:
         return out
 
 
-def main():
-    ap = argparse.ArgumentParser()
-    ap.add_argument('package')
-    ap.add_argument('out_dir')
-    ap.add_argument('--list', action='store_true')
-    a = ap.parse_args()
-
-    p = Stfs(a.package)
-    print(f'{p.display_name!r} title {p.title_id:08X} content {p.content_type:08X} '
-          f'read_only={p.read_only} blocks={p.alloc_blocks}')
+def extract(p, out_dir, list_only=False):
+    """Writes every entry of package p under out_dir (or prints them with list_only); returns (entries, bytes)."""
     ents = p.entries()
     by_index = {e['index']: e for e in ents}
 
@@ -124,10 +116,10 @@ def main():
     total = 0
     for e in ents:
         rel = path_of(e)
-        if a.list:
+        if list_only:
             print(f"{'<dir>' if e['dir'] else e['size']:>12}  {rel}")
             continue
-        dst = os.path.join(a.out_dir, rel)
+        dst = os.path.join(out_dir, rel)
         if e['dir']:
             os.makedirs(dst, exist_ok=True)
             continue
@@ -143,8 +135,22 @@ def main():
         if left:
             sys.exit(f'short read on {rel}: {left} bytes missing')
         total += e['size']
+    return len(ents), total
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument('package')
+    ap.add_argument('out_dir')
+    ap.add_argument('--list', action='store_true')
+    a = ap.parse_args()
+
+    p = Stfs(a.package)
+    print(f'{p.display_name!r} title {p.title_id:08X} content {p.content_type:08X} '
+          f'read_only={p.read_only} blocks={p.alloc_blocks}')
+    count, total = extract(p, a.out_dir, a.list)
     if not a.list:
-        print(f'{len(ents)} entries, {total / 2**20:.1f} MiB written to {a.out_dir}')
+        print(f'{count} entries, {total / 2**20:.1f} MiB written to {a.out_dir}')
 
 
 if __name__ == '__main__':
