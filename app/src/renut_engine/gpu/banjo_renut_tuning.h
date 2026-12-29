@@ -80,13 +80,18 @@ struct Latched {
 extern Latched g_latched;
 extern std::atomic<bool> g_latched_ready;
 extern std::atomic<int> g_ab_off;
-// DAO-NX (2026-12-29, gpu-scene-diag): DAO's in-run A/B targets (banjo_renut_ab_target). 19: DAO's occlusion queries
-// answered visible as always (the off half: answered hidden, as if every queried object were culled: what culling could
-// save at most; d3d/hooks/resource.cpp). 20: the game's anisotropic filtering (the off half: none; render/textures.cpp).
-inline bool DaoOcclusionVisible() { return g_ab_off.load(std::memory_order_relaxed) != 19; }
+// DAO-NX (2026-12-29): DAO's in-run A/B targets (banjo_renut_ab_target). 19: DAO's real occlusion queries (the off
+// half: every query answered visible, the behaviour before gpu-occlusion; app/dao_src/dao_occlusion.cpp). Run 27's
+// gpu-scene-diag build answered them hidden in the off half instead (what culling could save at most). 20: the game's
+// anisotropic filtering (the off half: none; render/textures.cpp; run 27: no measurable cost).
+inline bool DaoOcclusionAbOff() { return g_ab_off.load(std::memory_order_relaxed) == 19; }
 inline bool GameAnisotropyOn() { return g_ab_off.load(std::memory_order_relaxed) != 20; }
 // DAO-NX (2026-12-29): the GPU's time a frame over about the last half second, ms (0 before the first frame); any thread.
 float RecentGpuFrameMs();
+// DAO-NX (2026-12-29, dao_dynamic_resolution; app/dao_src/dao_dynamic_resolution.cpp): the scene's height for the
+// mode, from the menu's 'chosen', at each Swap's latch (render thread); and the height it chose last (0 = off).
+int32_t DaoDynamicHeight(bool docked, int32_t chosen);
+int32_t DaoDynamicHeightNow();
 // Swaps counted so far (StatsGameFrame); any thread.
 uint64_t GameFramesTotal();
 void LatchTuning();

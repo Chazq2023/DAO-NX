@@ -14,8 +14,9 @@
 #   1. XenosRecomp (Renut's): containers -> HLSL -> SPIR-V, and the renderer's shader table (shader_cache.cpp)
 #   2. tools/deko3d_shaders.py: SPIR-V -> GLSL (SPIRV-Cross + tools/deko3d_glsl.py) -> DKSH (uam, default variant)
 #   3. tools/me2_scale34_patch.py: render-scale code 4 = 3/4 (540p) in the shaders that read it (render_scale.h)
-#   4. the Switch's shader table without SPIR-V, and the GLSL package (tools/renut_release_shaders.py)
-#   5. the DKSH cache of the default variants and its index (as Lazarus's step_shaders)
+#   4. the Switch's shader table without SPIR-V
+#   5. tools/mac/package_shaders.sh: the GLSL optimiser (tools/deko3d_glsl_opt.py), the GLSL package, and the DKSH cache
+#      of the default variants and of the pipeline lists' variants, with its index
 #
 # Output: app/out/renut_switch_release/shader_cache_switch.cpp (compiled into the NRO by tools/mac/build_switch.sh,
 # which replaces its empty placeholder table), and in app/out/renut_switch_release/sd/ the files that go beside the
@@ -68,32 +69,10 @@ if grep -l '== 4u) ? 3\.0 :' "$W"/deko/glsl/*.glsl 2>/dev/null | grep -q .; then
   echo "  GLSL still has the scale code 4 = 3.0"; exit 1
 fi
 
-step 4 "the Switch's shader table and the GLSL package"
+step 4 "the Switch's shader table"
 cp "$W/xenos/shader_cache.cpp" "$W/pcsc/renut_gpu/shader_cache.cpp"
 python3 tools/renut_switch_shader_cache.py --pc "$W/pcsc" | sed 's/^/  /' | tee -a "$LOG"
-python3 tools/renut_release_shaders.py --glsl "$W/deko/glsl" --cache app/out/renut_switch/shader_cache_switch.cpp \
-  --out "$REL" 2>&1 | sed 's/^/  /' | tee -a "$LOG"
 
-step 5 "the DKSH cache of the default variants"
-python3 - "$W/deko" "$REL/sd/deko3d_shaders.bin" <<'EOF' | sed 's/^/  /' | tee -a "$LOG"
-import struct, sys
-from pathlib import Path
-sys.path.insert(0, 'tools')
-import deko3d_variant_cache
-conv, target = Path(sys.argv[1]), Path(sys.argv[2])
-# The key is FNV-1a 64 of the GLSL text uam compiled: for a default variant, the shader's GLSL as it is in the package.
-warm = {}
-for glsl in sorted((conv / 'glsl').glob('*.glsl')):
-    dksh = conv / 'dksh' / (glsl.stem + '.dksh')
-    if dksh.is_file():
-        warm[deko3d_variant_cache.fnv1a64(glsl.read_bytes())] = dksh.read_bytes()
-out = bytearray(b'BDKC' + struct.pack('<I', 1) + deko3d_variant_cache.TAG)
-for key, d in sorted(warm.items()):
-    out += struct.pack('<QI', key, len(d)) + d
-target.parent.mkdir(parents=True, exist_ok=True)
-target.write_bytes(out)
-print(f'deko3d_shaders.bin: {len(warm)} default variants, {len(out) / 1048576:.1f} MB')
-EOF
-python3 tools/deko3d_cache_index.py "$REL/sd/deko3d_shaders.bin" | sed 's/^/  /' | tee -a "$LOG"
-ls -la "$REL/shader_cache_switch.cpp" "$REL"/sd/ | sed 's/^/  /' | tee -a "$LOG"
-echo "[$(date +%H:%M:%S)] done: bash tools/mac/build_switch.sh build puts these beside the NRO" | tee -a "$LOG"
+# DAO-NX (2026-12-29): the GLSL optimiser, the package and the DKSH cache with the pipeline lists' variants.
+step 5 "the files beside the NRO (tools/mac/package_shaders.sh)"
+bash tools/mac/package_shaders.sh

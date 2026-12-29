@@ -14,9 +14,16 @@
 // - The frame counter (dao_show_fps) is its own small window in the top-right corner, over the game.
 //
 // 2026-12-29 (gpu-scene-diag, the user: "we will start with your recommendation"): the frame counter also gives the
-// GPU's time a frame, and a "Performance test" row switches banjo_renut_ab_target between 0, 19 (DAO's occlusion
-// queries) and 20 (the game's anisotropic filtering). Save applies it for this session only: it is never written to
-// dao.toml.
+// GPU's time a frame, and a "Performance test" row switches banjo_renut_ab_target between 0 and 19 (gpu-occlusion: real
+// occlusion culling off and on every 4 s; run 27's build hid every queried object instead, and had a "Filtering" test,
+// 20, that showed no cost). Save applies it for this session only: it is never written to dao.toml.
+//
+// 2026-12-29 (the user: "We also wanted to add dynamic resolution", "this should be an on/off toggle in our settings"):
+// a "Dynamic resolution" row (dao_dynamic_resolution, dao_dynamic_resolution.cpp: down to 480p handheld / 540p docked
+// while the GPU cannot keep 30 fps), off unless turned on, saved like the others; the frame counter shows the scene's
+// height while it is on. The user, the same day: "Might also be a good idea to add a toggle for FXAA on/off": an
+// "Anti-aliasing" row (me2_renut_fxaa, FXAA on the scene before FSR's upscale; on unless turned off; off saves ~1.4 ms
+// of GPU at 540p handheld, run 29).
 //
 // The SDK's menus are recorded on the UI thread by Renut's overlay pump (app_integration.cpp, every 16 ms while one
 // exists) and drawn over the finished frame at Present; everything here runs on the UI thread.
@@ -63,6 +70,8 @@ REXCVAR_DECLARE(int32_t, dao_renut_shadow_quality);    // renut_engine/gpu/rende
 REXCVAR_DECLARE(int32_t, sa2_render_height_handheld);  // me/sa2_render_mode.cpp
 REXCVAR_DECLARE(int32_t, sa2_render_height_docked);
 REXCVAR_DECLARE(int32_t, banjo_renut_ab_target);  // renut_engine/gpu/banjo_renut_tuning.cpp
+REXCVAR_DECLARE(bool, dao_dynamic_resolution);     // dao_dynamic_resolution.cpp
+REXCVAR_DECLARE(bool, me2_renut_fxaa);             // renut_engine/gpu/render/textures.cpp
 
 namespace dao::options {
 
@@ -108,10 +117,9 @@ struct PerfTest {
   int32_t target;
   const char* name;
 };
-constexpr PerfTest kPerfTests[3] = {
+constexpr PerfTest kPerfTests[] = {
     {"Off##perf", 0, "off"},
-    {"Culling##perf", 19, "culling (DAO's occlusion queries)"},
-    {"Filtering##perf", 20, "filtering (anisotropic)"},
+    {"Culling##perf", 19, "culling (real occlusion culling off and on)"},
 };
 
 struct Choices {
@@ -119,6 +127,8 @@ struct Choices {
   int32_t handheld = 540;  // sa2_render_height_handheld
   int32_t docked = 720;    // sa2_render_height_docked
   bool fps = false;        // dao_show_fps
+  bool dynamic = false;    // dao_dynamic_resolution
+  bool fxaa = true;        // me2_renut_fxaa
   int32_t perf_test = 0;   // banjo_renut_ab_target: applied, never written
 
   static Choices Current() {
@@ -128,6 +138,8 @@ struct Choices {
     c.handheld = REXCVAR_GET(sa2_render_height_handheld);
     c.docked = REXCVAR_GET(sa2_render_height_docked);
     c.fps = REXCVAR_GET(dao_show_fps);
+    c.dynamic = REXCVAR_GET(dao_dynamic_resolution);
+    c.fxaa = REXCVAR_GET(me2_renut_fxaa);
     return c;
   }
 
@@ -138,6 +150,8 @@ struct Choices {
         {"sa2_render_height_handheld", fmt::format("{}", handheld)},
         {"sa2_render_height_docked", fmt::format("{}", docked)},
         {"dao_show_fps", fps ? "true" : "false"},
+        {"dao_dynamic_resolution", dynamic ? "true" : "false"},
+        {"me2_renut_fxaa", fxaa ? "true" : "false"},
     };
   }
 };
@@ -263,6 +277,11 @@ class FrameCounterDialog final : public rex::ui::ImGuiDialog {
         ImGui::TextColored(gpu_ms <= 33.0f ? ImVec4(0.75f, 0.85f, 1.0f, 1.0f) : ImVec4(1.0f, 0.45f, 0.4f, 1.0f),
                            " GPU %.1f ms", gpu_ms);
       }
+      // Dynamic resolution on: the scene's height now.
+      if (const int32_t height = banjo::renut_gpu::DaoDynamicHeightNow(); height > 0) {
+        ImGui::SameLine();
+        ImGui::Text(" %dp", int(height));
+      }
     } else {
       ImGui::TextUnformatted("-- fps");
     }
@@ -302,7 +321,7 @@ class OptionsDialog final : public rex::ui::ImGuiDialog {
     ImFont* const font = LargeFont(io);
     ImFont* const small_font = SmallFont(io);
     const float unit = io.DisplaySize.y / 720.0f;
-    const ImVec2 window_size(920.0f * unit, 680.0f * unit);  // six rows and the help text above Save
+    const ImVec2 window_size(920.0f * unit, 708.0f * unit);  // seven rows and the help text above Save
     ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Always,
                             ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(window_size);
@@ -314,7 +333,8 @@ class OptionsDialog final : public rex::ui::ImGuiDialog {
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding, 10.0f * unit);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 2.0f * unit);
     ImGui::PushStyleVar(ImGuiStyleVar_FrameRounding, 8.0f * unit);
-    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(12.0f * unit, 9.0f * unit));
+    // 7 high: seven rows of 44 + 2 x 7 from y 74 end at 480; two lines of help text end near 530, Save starts at 626.
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, ImVec2(12.0f * unit, 7.0f * unit));
     ImGui::Begin("##dao-options", nullptr,
                  ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings |
                      ImGuiWindowFlags_NoScrollWithMouse);
@@ -328,7 +348,7 @@ class OptionsDialog final : public rex::ui::ImGuiDialog {
     ImGui::Spacing();
 
     const float label_width = 330.0f * unit;  // "Resolution handheld" is ~276 px at 30 px
-    const ImVec2 button(118.0f * unit, 52.0f * unit);
+    const ImVec2 button(118.0f * unit, 44.0f * unit);  // 44 high: seven rows, the help text and Save fit in 708
 
     Row("Shadows", label_width);
     Choice("Normal##shadow", choices_.shadow == 0, ImVec2(170.0f * unit, button.y), [&] { choices_.shadow = 0; });
@@ -351,13 +371,23 @@ class OptionsDialog final : public rex::ui::ImGuiDialog {
              button, [&, i] { choices_.handheld = kHandheldHeights[i]; });
     }
 
+    Row("Anti-aliasing (FXAA)", label_width);
+    Choice("Off##fxaa", !choices_.fxaa, button, [&] { choices_.fxaa = false; });
+    ImGui::SameLine();
+    Choice("On##fxaa", choices_.fxaa, button, [&] { choices_.fxaa = true; });
+
+    Row("Dynamic resolution", label_width);
+    Choice("Off##dynamic", !choices_.dynamic, button, [&] { choices_.dynamic = false; });
+    ImGui::SameLine();
+    Choice("On##dynamic", choices_.dynamic, button, [&] { choices_.dynamic = true; });
+
     Row("Frame rate", label_width);
     Choice("Hidden##fps", !choices_.fps, button, [&] { choices_.fps = false; });
     ImGui::SameLine();
     Choice("Shown##fps", choices_.fps, button, [&] { choices_.fps = true; });
 
     Row("Performance test", label_width);
-    for (int i = 0; i < 3; ++i) {
+    for (size_t i = 0; i < std::size(kPerfTests); ++i) {
       if (i)
         ImGui::SameLine();
       Choice(kPerfTests[i].label, choices_.perf_test == kPerfTests[i].target, ImVec2(160.0f * unit, button.y),
@@ -369,10 +399,8 @@ class OptionsDialog final : public rex::ui::ImGuiDialog {
     ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.7f, 0.66f, 0.6f, 1.0f));
     ImGui::PushTextWrapPos(window_size.x - 28.0f * unit);
     ImGui::TextUnformatted(
-        "Lower resolutions run faster (FSR upscales to the screen's 720p / 1080p); low shadows draw the shadow map at "
-        "a quarter of its size. The highlighted row is the console's mode now. Save applies everything at once. The "
-        "performance test is for this session only: every 4 seconds Culling hides objects and Filtering turns "
-        "texture filtering down, and the log compares the two.");
+        "FXAA off: a little faster and sharper, with more jagged edges. Dynamic resolution drops to 480p handheld / "
+        "540p TV only while the GPU cannot keep 30 fps.");
     ImGui::PopTextWrapPos();
     ImGui::PopStyleColor();
     if (!error_.empty())
@@ -457,9 +485,10 @@ class OptionsDialog final : public rex::ui::ImGuiDialog {
     for (const PerfTest& test : kPerfTests)
       if (test.target == choices_.perf_test)
         perf_name = test.name;
-    REXLOG_INFO("[dao-options] saved: shadows {}, handheld {}p, TV {}p, frame rate {}, performance test {}; {}",
-                choices_.shadow ? "low" : "normal", choices_.handheld, choices_.docked, choices_.fps ? "shown" : "hidden",
-                perf_name, written ? "written to " + g_config_path.string() : "NOT written: " + error);
+    REXLOG_INFO("[dao-options] saved: shadows {}, handheld {}p, TV {}p, FXAA {}, dynamic resolution {}, frame rate {}, "
+                "performance test {}; {}",
+                choices_.shadow ? "low" : "normal", choices_.handheld, choices_.docked, choices_.fxaa ? "on" : "off",
+                choices_.dynamic ? "on" : "off", choices_.fps ? "shown" : "hidden", perf_name, written ? "written to " + g_config_path.string() : "NOT written: " + error);
     error_ = written ? std::string() : error;
     return written;
   }

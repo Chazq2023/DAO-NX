@@ -51,10 +51,11 @@ REXCVAR_DEFINE_BOOL(me2_renut_ui_fsr, true, "ME2/Renderer",
                     "for it with AMD FSR 1 EASU instead of a bilinear stretch. Read at start")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 // me2-nx-deko (2026-10-27): FXAA on that scene at its own resolution, before EASU (AMD: EASU wants anti-aliased input).
+// DAO-NX (2026-12-29, the user: "Might also be a good idea to add a toggle for FXAA on/off"): read at every frame, the
+// options menu's "Anti-aliasing (FXAA)" row sets it (on by default, as before).
 REXCVAR_DEFINE_BOOL(me2_renut_fxaa, true, "ME2/Renderer",
                     "With the final pass finer than the scene (me2_renut_ui_height_*): NVIDIA FXAA 3.11 on the scene "
-                    "at its own resolution, before me2_renut_ui_fsr's upscale. Read at start")
-    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+                    "at its own resolution, before me2_renut_ui_fsr's upscale (DAO's options menu; any time)");
 // me2-nx-deko (2026-10-27): ME2's colour textures have the Xenos "gamma" sign on X, Y and Z (fetch constants GGGU in a
 // Xenia capture of the main menu: DXT1 / DXT4_5 / 8_8_8_8). Read as plain unorm they came out too bright and washed
 // out (the menu's screens, the whole lit scene).
@@ -2618,7 +2619,7 @@ bool TakeUtilityPassDrawnLocked() {
 
 HostTexture *UiFsrSceneLocked(HostTexture *source) {
   static const bool fsr = REXCVAR_GET(me2_renut_ui_fsr);
-  static const bool fxaa = REXCVAR_GET(me2_renut_fxaa);
+  const bool fxaa = REXCVAR_GET(me2_renut_fxaa);  // DAO-NX: the options menu switches it while the game runs
   if ((!fsr && !fxaa) || !UiPhaseLocked())
     return source;
   const RenderScale ui = UiScaleLocked();
