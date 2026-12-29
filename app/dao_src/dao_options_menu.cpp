@@ -13,6 +13,11 @@
 //   writes them into dao.toml (its other lines kept) and closes the menu. Close leaves everything as it was.
 // - The frame counter (dao_show_fps) is its own small window in the top-right corner, over the game.
 //
+// 2026-12-29 (gpu-scene-diag, the user: "we will start with your recommendation"): the frame counter also gives the
+// GPU's time a frame, and a "Performance test" row switches banjo_renut_ab_target between 0, 19 (DAO's occlusion
+// queries) and 20 (the game's anisotropic filtering). Save applies it for this session only: it is never written to
+// dao.toml.
+//
 // The SDK's menus are recorded on the UI thread by Renut's overlay pump (app_integration.cpp, every 16 ms while one
 // exists) and drawn over the finished frame at Present; everything here runs on the UI thread.
 #include "dao_options_menu.h"
@@ -49,6 +54,7 @@
 
 #include "dao_frame_diag.h"
 #include "me/sa2_render_mode.h"
+#include "renut_engine/gpu/banjo_renut_tuning.h"
 
 REXCVAR_DEFINE_BOOL(dao_show_fps, false, "DAO",
                     "Show the frame rate and frame time in the top-right corner (DAO's options menu, L+R+Minus)");
@@ -56,6 +62,7 @@ REXCVAR_DEFINE_BOOL(dao_show_fps, false, "DAO",
 REXCVAR_DECLARE(int32_t, dao_renut_shadow_quality);    // renut_engine/gpu/render/graphics_options.cpp
 REXCVAR_DECLARE(int32_t, sa2_render_height_handheld);  // me/sa2_render_mode.cpp
 REXCVAR_DECLARE(int32_t, sa2_render_height_docked);
+REXCVAR_DECLARE(int32_t, banjo_renut_ab_target);  // renut_engine/gpu/banjo_renut_tuning.cpp
 
 namespace dao::options {
 
@@ -94,14 +101,29 @@ constexpr const char* kRetiredKeys[] = {"renut_fsr_sharpness"};
 constexpr int32_t kHandheldHeights[3] = {480, 540, 720};
 constexpr int32_t kDockedHeights[3] = {540, 720, 1080};
 
+// The performance tests (banjo_renut_ab_target): each switches its part off and on every 4 s (banjo_renut_ab_s) and the
+// log's "[renut A/B]" line compares the two halves.
+struct PerfTest {
+  const char* label;
+  int32_t target;
+  const char* name;
+};
+constexpr PerfTest kPerfTests[3] = {
+    {"Off##perf", 0, "off"},
+    {"Culling##perf", 19, "culling (DAO's occlusion queries)"},
+    {"Filtering##perf", 20, "filtering (anisotropic)"},
+};
+
 struct Choices {
   int shadow = 0;          // dao_renut_shadow_quality: 0 normal, 1 low
   int32_t handheld = 540;  // sa2_render_height_handheld
   int32_t docked = 720;    // sa2_render_height_docked
   bool fps = false;        // dao_show_fps
+  int32_t perf_test = 0;   // banjo_renut_ab_target: applied, never written
 
   static Choices Current() {
     Choices c;
+    c.perf_test = REXCVAR_GET(banjo_renut_ab_target);
     c.shadow = REXCVAR_GET(dao_renut_shadow_quality) == 1 ? 1 : 0;
     c.handheld = REXCVAR_GET(sa2_render_height_handheld);
     c.docked = REXCVAR_GET(sa2_render_height_docked);
@@ -233,6 +255,14 @@ class FrameCounterDialog final : public rex::ui::ImGuiDialog {
       ImGui::TextColored(colour, "%.0f fps", f.fps);
       ImGui::SameLine();
       ImGui::Text("%.1f ms  (longest %.0f ms)", f.average_ms, f.worst_ms);
+      // The GPU's time a frame (its command lists' spans, about the last half second): over 33 ms, 30 fps is out of
+      // the GPU's reach whatever the CPU does.
+      const float gpu_ms = banjo::renut_gpu::RecentGpuFrameMs();
+      if (gpu_ms > 0.0f) {
+        ImGui::SameLine();
+        ImGui::TextColored(gpu_ms <= 33.0f ? ImVec4(0.75f, 0.85f, 1.0f, 1.0f) : ImVec4(1.0f, 0.45f, 0.4f, 1.0f),
+                           " GPU %.1f ms", gpu_ms);
+      }
     } else {
       ImGui::TextUnformatted("-- fps");
     }
@@ -272,7 +302,7 @@ class OptionsDialog final : public rex::ui::ImGuiDialog {
     ImFont* const font = LargeFont(io);
     ImFont* const small_font = SmallFont(io);
     const float unit = io.DisplaySize.y / 720.0f;
-    const ImVec2 window_size(920.0f * unit, 640.0f * unit);
+    const ImVec2 window_size(920.0f * unit, 680.0f * unit);  // six rows and the help text above Save
     ImGui::SetNextWindowPos(ImVec2(io.DisplaySize.x * 0.5f, io.DisplaySize.y * 0.5f), ImGuiCond_Always,
                             ImVec2(0.5f, 0.5f));
     ImGui::SetNextWindowSize(window_size);
@@ -326,14 +356,23 @@ class OptionsDialog final : public rex::ui::ImGuiDialog {
     ImGui::SameLine();
     Choice("Shown##fps", choices_.fps, button, [&] { choices_.fps = true; });
 
+    Row("Performance test", label_width);
+    for (int i = 0; i < 3; ++i) {
+      if (i)
+        ImGui::SameLine();
+      Choice(kPerfTests[i].label, choices_.perf_test == kPerfTests[i].target, ImVec2(160.0f * unit, button.y),
+             [&, i] { choices_.perf_test = kPerfTests[i].target; });
+    }
+
     ImGui::Spacing();
     PushFont(small_font);
     ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(0.7f, 0.66f, 0.6f, 1.0f));
     ImGui::PushTextWrapPos(window_size.x - 28.0f * unit);
     ImGui::TextUnformatted(
-        "Lower resolutions run faster; low shadows draw the shadow map at a quarter of its size. Under the screen's "
-        "resolution (720p handheld, 1080p on the TV) the picture is upscaled with FSR. The highlighted resolution row "
-        "is the mode the console is in now. Save applies everything at once.");
+        "Lower resolutions run faster (FSR upscales to the screen's 720p / 1080p); low shadows draw the shadow map at "
+        "a quarter of its size. The highlighted row is the console's mode now. Save applies everything at once. The "
+        "performance test is for this session only: every 4 seconds Culling hides objects and Filtering turns "
+        "texture filtering down, and the log compares the two.");
     ImGui::PopTextWrapPos();
     ImGui::PopStyleColor();
     if (!error_.empty())
@@ -407,13 +446,20 @@ class OptionsDialog final : public rex::ui::ImGuiDialog {
         REXLOG_WARN("[dao-options] {} = {} not applied", key, value);
     }
     ShowFrameCounter(choices_.fps);
+    // For this session only: not one of the entries written.
+    if (!rex::cvar::SetFlagByName("banjo_renut_ab_target", fmt::format("{}", choices_.perf_test)))
+      REXLOG_WARN("[dao-options] banjo_renut_ab_target = {} not applied", choices_.perf_test);
     std::string error;
     const bool written = !g_config_path.empty() && WriteConfig(g_config_path, entries, error);
     if (g_config_path.empty())
       error = "no configuration file";
-    REXLOG_INFO("[dao-options] saved: shadows {}, handheld {}p, TV {}p, frame rate {}; {}",
+    const char* perf_name = "?";
+    for (const PerfTest& test : kPerfTests)
+      if (test.target == choices_.perf_test)
+        perf_name = test.name;
+    REXLOG_INFO("[dao-options] saved: shadows {}, handheld {}p, TV {}p, frame rate {}, performance test {}; {}",
                 choices_.shadow ? "low" : "normal", choices_.handheld, choices_.docked, choices_.fps ? "shown" : "hidden",
-                written ? "written to " + g_config_path.string() : "NOT written: " + error);
+                perf_name, written ? "written to " + g_config_path.string() : "NOT written: " + error);
     error_ = written ? std::string() : error;
     return written;
   }

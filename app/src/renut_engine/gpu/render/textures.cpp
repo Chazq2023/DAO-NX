@@ -2795,16 +2795,18 @@ uint32_t SamplerSlotLocked(const TextureFetch &fetch, RenderScale lod_scale, uin
     uint32_t min_anisotropy = 1;
     uint32_t min_level = 0;
     bool smooth_minify = false;
+    bool anisotropy = true;  // DAO-NX: banjo_renut_ab_target 20's half
     uint32_t slot = 0;
   };
   static Memo memo[256];
   const uint32_t min_anisotropy = MinAnisotropy();
+  const bool anisotropy = banjo::renut_gpu::GameAnisotropyOn();
   const u32 words[4] = {fetch.dword[0], fetch.dword[3], fetch.dword[4], fetch.dword[5]};
   Memo &entry = memo[(words[0] * 0x9E3779B1u ^ words[1] * 0x85EBCA6Bu ^ words[2] * 0xC2B2AE35u ^
                       words[3] ^ lod_scale.code * 0x27D4EB2Fu ^ min_level * 0x165667B1u ^
                       (smooth_minify ? 0x5BD1E995u : 0u)) >> 24];
   if (entry.valid && entry.lod_scale == lod_scale && entry.min_anisotropy == min_anisotropy &&
-      entry.min_level == min_level && entry.smooth_minify == smooth_minify &&
+      entry.min_level == min_level && entry.smooth_minify == smooth_minify && entry.anisotropy == anisotropy &&
       std::memcmp(entry.words, words, sizeof(words)) == 0)
     return entry.slot;
   const uint32_t slot = SamplerSlotUncached(fetch, lod_scale, min_level, smooth_minify);
@@ -2812,6 +2814,7 @@ uint32_t SamplerSlotLocked(const TextureFetch &fetch, RenderScale lod_scale, uin
   std::memcpy(entry.words, words, sizeof(words));
   entry.lod_scale = lod_scale;
   entry.min_anisotropy = min_anisotropy;
+  entry.anisotropy = anisotropy;
   entry.min_level = min_level;
   entry.smooth_minify = smooth_minify;
   entry.slot = slot;
@@ -2867,6 +2870,12 @@ uint32_t SamplerSlotUncached(const TextureFetch &fetch, RenderScale lod_scale, u
       fetch.MipFilter() != TextureFilter::BaseMap && fetch.MaxMipLevel() > fetch.MinMipLevel()) {
     desc.anisotropyEnabled = true;
     desc.maxAnisotropy = min_anisotropy;
+  }
+  // DAO-NX (2026-12-29, gpu-scene-diag): banjo_renut_ab_target 20's off half: no anisotropic filtering, to measure its
+  // GPU cost (the sampler cache key holds maxAnisotropy).
+  if (!banjo::renut_gpu::GameAnisotropyOn()) {
+    desc.anisotropyEnabled = false;
+    desc.maxAnisotropy = 1;
   }
   desc.minLOD = float(fetch.MinMipLevel());
   desc.maxLOD = fetch.MipFilter() == TextureFilter::BaseMap ? float(fetch.MinMipLevel())
