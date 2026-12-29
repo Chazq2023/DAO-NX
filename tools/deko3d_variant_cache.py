@@ -279,6 +279,33 @@ def read_list(path, blend_skip_on, alpha_guess=ALPHA_GUESS):
     return out
 
 
+def all_pairs_pipelines(glsl_dir):
+    """DAO-NX (2026-12-29): the generic pipeline (no bools, no alpha function, the exponent adjusts read at run time:
+    what render/pipeline.cpp draws a specialised key with until it is built) of every vertex shader with every pixel
+    shader and with none, depth writes on and off, and each shader once in a pipeline with a geometry shader (whose
+    stages do not depend on the other one). A pipeline list only has what was played; an area never played (Awakening,
+    the DLC, the rest of Origins) would otherwise compile its new generic variants on the render thread, a stall the
+    first time each is drawn. Its specialised variants are built by a worker while the generic one draws, so they are
+    not needed here. Impossible pairs cost only space on the SD card: the console reads a variant when it is asked for.
+    DAO's lists never record a blend skip or an output trim (constants 900 / 901), so these keys have neither."""
+    names = os.listdir(glsl_dir)
+    vs = sorted(n[3:19] for n in names if n.startswith('vs_') and n.endswith('.glsl'))
+    ps = sorted(n[3:19] for n in names if n.startswith('ps_') and n.endswith('.glsl'))
+    none = '0' * 16
+    out = []
+    for v in vs:
+        for p in ps + [none]:
+            for dw in (0, 1):
+                out.append(((v, p), {FLAG_TESS: 0, FLAG_GS: 0, FLAG_DEPTH_WRITES: dw}))
+    if vs and ps:
+        for v in vs:
+            out.append(((v, ps[0]), {FLAG_TESS: 0, FLAG_GS: 1, FLAG_DEPTH_WRITES: 0}))
+        for p in ps:
+            for dw in (0, 1):
+                out.append(((vs[0], p), {FLAG_TESS: 0, FLAG_GS: 1, FLAG_DEPTH_WRITES: dw}))
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument('--variants', action='append', default=[])
@@ -295,6 +322,9 @@ def main():
     ap.add_argument('--blend-skip', action='store_true',
                     help="keep the lists' blend skip (banjo_renut_blend_skip = true); by default it is left out")
     ap.add_argument('--jobs', type=int, default=max(1, (os.cpu_count() or 4) - 2))
+    ap.add_argument('--all-pairs', action='store_true',
+                    help='also the generic pipeline of every vertex shader with every pixel shader in --glsl (see '
+                         'all_pairs_pipelines)')
     a = ap.parse_args()
 
     glsl_cache = {}
@@ -345,6 +375,10 @@ def main():
                     except ValueError:
                         pass
             pipelines.append(((parts[1], parts[3]), spec))
+    if a.all_pairs:
+        pairs = all_pairs_pipelines(a.glsl)
+        print(f'deko3d_variant_cache: --all-pairs: {len(pairs)} generic pipelines')
+        pipelines += pairs
     if not pipelines:
         sys.exit('deko3d_variant_cache: no pipelines (--list or --variants)')
 

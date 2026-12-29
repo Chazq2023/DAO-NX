@@ -90,12 +90,12 @@ print(f'deko3d_shaders.bin: {len(warm)} default variants, {len(out) / 1048576:.1
 EOF
 list_args=()
 for l in "$LISTS"/*.bin; do [ -f "$l" ] && list_args+=(--list "$l"); done
-if [ ${#list_args[@]} -gt 0 ]; then
-  python3 tools/deko3d_variant_cache.py "${list_args[@]}" --glsl "$W/deko/glsl_opt" --out "$REL/sd/deko3d_shaders.bin" \
-    --merge "$REL/sd/deko3d_shaders.bin" --jobs "$JOBS" 2>&1 | sed 's/^/  /' | tee -a "$LOG"
-else
-  echo "  no pipeline list in $LISTS: the specialised variants are compiled on the console when first drawn" | tee -a "$LOG"
-fi
+[ ${#list_args[@]} -gt 0 ] ||
+  echo "  no pipeline list in $LISTS: only the generic variants; the specialised ones are built on the console" | tee -a "$LOG"
+# DAO-NX (2026-12-29): --all-pairs, the generic variant of every vertex / pixel shader pairing, so an area no list has
+# seen (Awakening, the DLC, the rest of Origins) compiles nothing on the render thread (deko3d_variant_cache.py).
+python3 tools/deko3d_variant_cache.py ${list_args[@]+"${list_args[@]}"} --all-pairs --glsl "$W/deko/glsl_opt" \
+  --out "$REL/sd/deko3d_shaders.bin" --merge "$REL/sd/deko3d_shaders.bin" --jobs "$JOBS" 2>&1 | sed 's/^/  /' | tee -a "$LOG"
 
 step 5 "the cache's index"
 python3 tools/deko3d_cache_index.py "$REL/sd/deko3d_shaders.bin" | sed 's/^/  /' | tee -a "$LOG"
