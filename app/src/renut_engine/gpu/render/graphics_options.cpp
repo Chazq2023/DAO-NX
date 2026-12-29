@@ -28,6 +28,18 @@ REXCVAR_DEFINE_STRING(renut_shadow_resolution, "Resolution", "Nuts&Bolts/Graphic
                       "Shadow map resolution, as a multiple of the console's: Resolution follows "
                       "renut_resolution; 1x is the console's; 2x, 3x and 4x are sharper.")
     .allowed({"Resolution", "1x", "2x", "3x", "4x"});
+// DAO-NX (2026-12-28, gpu-fsr-shadows; the user: "can we implement softer and lower resolution shadows?"): DAO's sun
+// shadow map is one depth target of 792x1586 (A1745BE0 in run 25), drawn at the scene's scale: 594x1190 handheld (3/4),
+// 4.1-4.4 ms of GPU a frame in run 25's fight. Low: a quarter of the console's size, 198x397, in both modes (the
+// user, 2026-12-29, after 1/2 in run 26: "drop it to 0.25x"; render_scale.h code 5 on deko3d; 1/2 on other back ends,
+// which have no 1/4); a lower-resolution map has broader, softer shadow edges. Run 26 at 1/2: 2.5 ms for ~88 draws a
+// frame, ~29 us a draw against run 25's ~25 us at 3/4: the pass costs per object drawn into it more than per pixel.
+// Latched at every Swap (LatchGraphicsOptionsLocked), so DAO's options menu (L+R+Minus) changes it while the game runs.
+// A number, not a string: the menu sets it on the UI thread while the render thread reads it.
+REXCVAR_DEFINE_INT32(dao_renut_shadow_quality, 0, "DAO/Renderer",
+                     "DAO's sun shadow map: 0 = normal (follows the render resolution); 1 = low, a quarter of the "
+                     "console's size (fewer pixels to draw, softer edges)")
+    .range(0, 1);
 
 REXCVAR_DEFINE_STRING(renut_ambient_occlusion, "Half", "Nuts&Bolts/Graphics",
                       "Ambient occlusion (SSAO) resolution: Half the screen's, as on the console, "
@@ -102,12 +114,34 @@ struct Latched {
   bool full_ambient_occlusion = false;
   uint32_t min_anisotropy = 1;
   bool high_precision_post = true;
+  bool dao_shadow_low = false;  // dao_renut_shadow_quality
 };
 Latched g_latched;
 
+// DAO's sun shadow map (dao_renut_shadow_quality): the only depth target taller than the screen (792x1586; the scene's
+// depth is 1280x720, the others smaller).
+bool IsDaoShadowAtlas(const d3d::SurfaceDesc &desc) {
+  const u32 width = d3d::SurfaceWidth(u32(desc.Size)), height = d3d::SurfaceHeight(u32(desc.Size));
+  return d3d::IsDepthFormat(desc.Format) && height >= 1024 && width < height;
+}
+
+// 1/4 of the console's size where the back end has that scale (deko3d), else the smallest it has.
+RenderScale LowShadowScale() {
+  RenderScale quarter;
+  if (RenderScale::FromRatio(1, 4, quarter))
+    return quarter;
+  RenderScale smallest;
+  for (uint32_t c = 0; c < RenderScale::kCount; ++c)
+    if (RenderScale{c}.Factor() < smallest.Factor())
+      smallest = RenderScale{c};
+  return smallest;
+}
+
 } // namespace
 
-void LatchGraphicsOptionsLocked() {
+bool LatchGraphicsOptionsLocked() {
+  const bool shadow_low_before = g_latched.dao_shadow_low;
+  g_latched.dao_shadow_low = REXCVAR_GET(dao_renut_shadow_quality) == 1;
   const std::string &shadows = REXCVAR_GET(renut_shadow_resolution);
   g_latched.shadow_follows_resolution = shadows == "Resolution" || shadows.empty();
   g_latched.shadow_scale = {};
@@ -126,6 +160,7 @@ void LatchGraphicsOptionsLocked() {
   const int anisotropy = std::atoi(REXCVAR_GET(renut_anisotropic_filtering).c_str());
   g_latched.min_anisotropy = anisotropy >= 2 ? uint32_t(anisotropy) : 1;
   g_latched.high_precision_post = REXCVAR_GET(renut_post_process_precision) != "Game";
+  return g_latched.dao_shadow_low != shadow_low_before;
 }
 
 RenderScale SurfaceRenderScale(const d3d::SurfaceDesc &desc, RenderScale resolution) {
@@ -144,6 +179,8 @@ RenderScale SurfaceRenderScale(const d3d::SurfaceDesc &desc, RenderScale resolut
   if (unscaled > 0 && d3d::SurfaceWidth(u32(desc.Size)) <= u32(unscaled) &&
       d3d::SurfaceHeight(u32(desc.Size)) <= u32(unscaled))
     return RenderScale{};
+  if (g_latched.dao_shadow_low && IsDaoShadowAtlas(desc))
+    return LowShadowScale();
   return resolution;
 }
 

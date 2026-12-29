@@ -46,6 +46,8 @@ option(DAO_RENUT_GAME_HOOKS "Renut's Direct3D hooks take over the game's functio
 set(MGR_SOURCES
     dao_src/dao_main.cpp
     dao_src/dao_switch_save.cpp
+    dao_src/dao_frame_diag.cpp
+    dao_src/dao_options_menu.cpp
 )
 # Diagnostic: counting hooks on every function of the Direct3D range (tools/mgr_d3d_census.py writes the source).
 option(MGR_D3D_CENSUS "Count the calls of every Direct3D-range function per frame (diagnostic build)" OFF)

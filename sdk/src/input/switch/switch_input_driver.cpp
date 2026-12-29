@@ -70,6 +70,12 @@ REXCVAR_DEFINE_BOOL(input_diag_cycle_shortcut, false, "Input",
 extern "C" {
 std::atomic<uint32_t> g_rex_diag_cycle{0};
 }
+// DAO-NX (2026-12-28, gpu-fsr-shadows; the user: "when the user presses L + R + minus, can we add an overlay with the
+// options available"): L+R+Minus presses F8 instead, the key an application binds to its own menu (DAO's options
+// menu, dao_options_menu.cpp), the way L+R+Right presses F4 for the SDK's settings. Over input_diag_cycle_shortcut.
+REXCVAR_DEFINE_BOOL(input_app_menu_shortcut, false, "Input",
+                    "L+R+Minus presses F8, the application's own menu (the game does not see that Minus)")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 
 // Remapping, per player: which Switch buttons press each Xbox 360 button, read at start (sa2.toml sections
 // [input_p1] and [input_p2]: a = "B, ZR" there is input_p1_a). Empty = the default (the layout above for A/B/X/Y; for
@@ -804,8 +810,9 @@ void SwitchInputDriver::Poll(size_t index) {
 #endif
   }
   DispatchMenuShortcuts(slot, held);
-  // DAO-NX (2026-12-28): L+R+Minus is the diagnostic step (DispatchMenuShortcuts): the game must not see that Minus.
-  static const bool diag_cycle = REXCVAR_GET(input_diag_cycle_shortcut);
+  // DAO-NX (2026-12-28): L+R+Minus is the diagnostic step or the application's menu (DispatchMenuShortcuts): the game
+  // must not see that Minus.
+  static const bool diag_cycle = REXCVAR_GET(input_diag_cycle_shortcut) || REXCVAR_GET(input_app_menu_shortcut);
   if (diag_cycle && (held & (HidNpadButton_L | HidNpadButton_R)) == (HidNpadButton_L | HidNpadButton_R)) {
     held &= ~uint64_t(HidNpadButton_Minus);
   }
@@ -952,13 +959,27 @@ void SwitchInputDriver::DispatchMenuShortcuts(Slot& slot, uint64_t held) {
   }
   slot.menu_shortcuts = applet_now ? (slot.menu_shortcuts | kBitApplet) : (slot.menu_shortcuts & ~kBitApplet);
 
-  // DAO-NX (2026-12-28): L+R+Minus steps g_rex_diag_cycle (input_diag_cycle_shortcut).
+  // DAO-NX (2026-12-28): L+R+Minus presses F8, the application's menu (input_app_menu_shortcut), on the UI thread as
+  // the menus above; or steps g_rex_diag_cycle (input_diag_cycle_shortcut).
   const uint64_t kBitCycle = uint64_t(1) << 12;
-  static const bool cycle_on = REXCVAR_GET(input_diag_cycle_shortcut);
+  static const bool app_menu_on = REXCVAR_GET(input_app_menu_shortcut);
+  static const bool cycle_on = app_menu_on || REXCVAR_GET(input_diag_cycle_shortcut);
   const bool cycle_now = cycle_on && modifier && (held & HidNpadButton_Minus) != 0;
   if (cycle_now && !(slot.menu_shortcuts & kBitCycle)) {
-    const uint32_t step = g_rex_diag_cycle.fetch_add(1, std::memory_order_relaxed) + 1;
-    REXLOG_INFO("menu shortcut: diagnostic step {}", step);
+    if (app_menu_on) {
+      auto press = [] {
+        rex::ui::KeyEvent keystroke(nullptr, rex::ui::VirtualKey::kF8, 1, false, false, false, false, false);
+        rex::ui::ProcessKeyEvent(keystroke);
+      };
+      rex::ui::Window* const window = window_ui_.load(std::memory_order_acquire);
+      if (!window || !window->app_context().CallInUIThread(press)) {
+        press();
+      }
+      REXLOG_INFO("menu shortcut: application menu (F8)");
+    } else {
+      const uint32_t step = g_rex_diag_cycle.fetch_add(1, std::memory_order_relaxed) + 1;
+      REXLOG_INFO("menu shortcut: diagnostic step {}", step);
+    }
   }
   slot.menu_shortcuts = cycle_now ? (slot.menu_shortcuts | kBitCycle) : (slot.menu_shortcuts & ~kBitCycle);
 

@@ -394,11 +394,12 @@ REXCVAR_DEFINE_INT32(banjo_renut_ab_target, 0, "Banjo",
                      "banjo_gpu_tess_grid; 10 none (was banjo_renut_check_worker, removed in package 28b); 11 banjo_gpu_depth_only; 12 banjo_gpu_output_trim; 13 "
                      "banjo_gpu_depth_words_view; 14 banjo_renut_record_worker; 15 banjo_deko3d_light_branch, 16 "
                      "banjo_deko3d_gpr32 and 17 banjo_deko3d_skin_once (2026-10-20: the key on; the off half's "
-                     "pipelines are built without its constant); 18 banjo_deko3d_eager_kicks (19, banjo_late_input_gpu, "
-                     "removed). The part is "
+                     "pipelines are built without its constant); 18 banjo_deko3d_eager_kicks; 19 DAO's occlusion "
+                     "queries answered visible (off: hidden, every queried object culled); 20 the game's anisotropic "
+                     "filtering (off: none). The part is "
                      "switched off and on every banjo_renut_ab_s seconds; the \"[renut A/B]\" line every 10 s gives "
-                     "both halves' frame rate, render thread and GPU time")
-    .range(0, 18);
+                     "both halves' frame rate, render thread and GPU time and draws")
+    .range(0, 20);
 REXCVAR_DEFINE_INT32(banjo_renut_ab_s, 4, "Banjo", "Renut's renderer: the half-period of banjo_renut_ab_target, in seconds")
     .range(1, 60);
 REXCVAR_DEFINE_BOOL(banjo_renut_push_point_only, true, "Banjo/Enhancements",
@@ -632,14 +633,21 @@ struct Stats {
   std::chrono::steady_clock::time_point start{}, last_report{}, last_frame{};
   struct Half {
     uint64_t game_frames = 0, render_frames = 0, gpu_frames = 0;
+    uint64_t draws = 0;  // DAO-NX (2026-12-29): the render thread's draws (CountSharedConstants)
     double render_ms = 0.0, gpu_ms = 0.0, seconds = 0.0;
   };
   Half total, halves[2];   // halves[1]: the part on, [0]: off
   int half = 1;            // the half now running (the render thread applies it)
   int applied = -1;        // the half the render thread applied last
+  uint64_t counted_draws = 0;  // g_draws_counted at the render thread's last frame
+  int target = 0;              // banjo_renut_ab_target at the render thread's last frame
   std::chrono::steady_clock::time_point half_start{};
 };
 Stats g_stats;
+// DAO-NX (2026-12-29): every draw (CountSharedConstants, render thread), the Swaps, and the GPU's recent frame time.
+std::atomic<uint64_t> g_draws_counted{0};
+std::atomic<uint64_t> g_game_frames_total{0};
+std::atomic<float> g_recent_gpu_ms{0.0f};
 
 const char *AbName(int target) {
   switch (target) {
@@ -660,6 +668,8 @@ const char *AbName(int target) {
   case 16: return "banjo_deko3d_gpr32";
   case 17: return "banjo_deko3d_skin_once";
   case 18: return "banjo_deko3d_eager_kicks";
+  case 19: return "DAO occlusion queries answered visible (off: hidden)";
+  case 20: return "the game's anisotropic filtering (off: none)";
   default: return "none";
   }
 }
@@ -697,6 +707,7 @@ void StatsGameFrame() {
   }
   ++g_stats.total.game_frames;
   ++g_stats.halves[g_stats.half].game_frames;
+  g_game_frames_total.fetch_add(1, std::memory_order_relaxed);
   // Each frame's time goes to the half it ran in, so a half still running at a report counts what it has so far.
   g_stats.halves[g_stats.half].seconds += std::chrono::duration<double>(now - g_stats.last_frame).count();
   g_stats.last_frame = now;
@@ -764,10 +775,12 @@ void StatsGameFrame() {
   if (target) {
     const Stats::Half &on = g_stats.halves[1], &off = g_stats.halves[0];
     auto line = [](const Stats::Half &h) {
-      return fmt::format("{:.2f} fps, render thread {:.2f} ms a frame, GPU {:.2f} ms a frame ({:.0f} s)",
+      return fmt::format("{:.2f} fps, render thread {:.2f} ms a frame, GPU {:.2f} ms a frame, {:.0f} draws a frame "
+                         "({:.0f} s)",
                          h.seconds > 0.0 ? double(h.game_frames) / h.seconds : 0.0,
                          h.render_frames ? h.render_ms / double(h.render_frames) : 0.0,
-                         h.gpu_frames ? h.gpu_ms / double(h.gpu_frames) : 0.0, h.seconds);
+                         h.gpu_frames ? h.gpu_ms / double(h.gpu_frames) : 0.0,
+                         h.render_frames ? double(h.draws) / double(h.render_frames) : 0.0, h.seconds);
     };
     REXLOG_INFO("[renut A/B] {} (target {}): on {}; off {}", AbName(target), target, line(on), line(off));
     g_stats.halves[0] = g_stats.halves[1] = {};
@@ -897,7 +910,21 @@ void StatsRenderThreadFrame(double busy_ms) {
     g_stats.total.render_ms += busy_ms;
     ++g_stats.halves[g_stats.half].render_frames;
     g_stats.halves[g_stats.half].render_ms += busy_ms;
+    const uint64_t draws = g_draws_counted.load(std::memory_order_relaxed);
+    g_stats.halves[g_stats.half].draws += draws - g_stats.counted_draws;
+    g_stats.counted_draws = draws;
     target = REXCVAR_GET(banjo_renut_ab_target);
+    // DAO-NX (2026-12-29): the target changed while running (DAO's options menu): the last one's part back on, and a
+    // fresh pair of halves from the "on" one.
+    if (target != g_stats.target) {
+      if (g_stats.target)
+        AbApply(g_stats.target, true);
+      g_stats.target = target;
+      g_stats.half = 1;
+      g_stats.applied = -1;
+      g_stats.half_start = std::chrono::steady_clock::now();
+      g_stats.halves[0] = g_stats.halves[1] = {};
+    }
     half = g_stats.half;
     apply = target && g_stats.applied != half;
     g_stats.applied = half;
@@ -907,6 +934,9 @@ void StatsRenderThreadFrame(double busy_ms) {
 }
 
 void StatsGpuFrame(double ms) {
+  // About the last half second at 30 fps: each frame weighs 1/16.
+  const float recent = g_recent_gpu_ms.load(std::memory_order_relaxed);
+  g_recent_gpu_ms.store(recent > 0.0f ? recent + (float(ms) - recent) / 16.0f : float(ms), std::memory_order_relaxed);
   std::lock_guard lock(g_stats.mutex);
   ++g_stats.total.gpu_frames;
   g_stats.total.gpu_ms += ms;
@@ -1416,6 +1446,15 @@ std::filesystem::path NextToExecutable(const std::string &path) {
 
 void CountSharedConstants(bool reused) {
   Bump(reused ? g_shared_reused : g_shared_uploaded, 1);
+  Bump(g_draws_counted, 1);
+}
+
+float RecentGpuFrameMs() {
+  return g_recent_gpu_ms.load(std::memory_order_relaxed);
+}
+
+uint64_t GameFramesTotal() {
+  return g_game_frames_total.load(std::memory_order_relaxed);
 }
 
 

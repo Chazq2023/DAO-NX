@@ -34,7 +34,9 @@ namespace renut::gpu {
 
 // Reads the options; the rest use what it read. Once a frame, with the render
 // resolution (LatchResolutionScaleLocked), so a frame never mixes them.
-void LatchGraphicsOptionsLocked();
+// DAO-NX (2026-12-28): true when a target's scale changed (dao_renut_shadow_quality): the caller makes the surfaces
+// look their scale up again.
+bool LatchGraphicsOptionsLocked();
 
 // The render scale of the target 'desc' describes, given the render
 // resolution's.

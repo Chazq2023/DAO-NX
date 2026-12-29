@@ -33,6 +33,7 @@
 #include <rex/ui/keybinds.h>
 
 #include "cpu/sa2_enhancements.h"
+#include "dao_options_menu.h"
 #include "dao_switch_save.h"
 #include "me/sa2_render_mode.h"
 #include "renut_engine/gpu/banjo_renut_capture.h"
@@ -148,16 +149,29 @@ class DaoApp : public rex::ReXApp {
            // on deko3d; the one DAO shader that reads the code, the EDRAM reload, says 0.75 too) and 720p docked; the
            // final pass (tonemap, HUD, menus) at 720p handheld and 1080p docked (me2_renut_ui_height_*), its tonemap
            // upscaled with FXAA + FSR 1 EASU (me2_renut_ui_upscale 0; ME2's default 1 was bilinear: the "really blurry"
-           // 540p of run 16) and sharpened with FSR 1 RCAS (renut_fsr_sharpness, 0.2 stops = high).
+           // 540p of run 16) and sharpened with FSR 1 RCAS (renut_fsr_sharpness, 0.2 stops = high). gpu-fsr-shadows
+           // tried Snapdragon GSR 1 instead (run 26); the user kept FSR (2026-12-29).
            "sa2_render_height_handheld = 540\nsa2_render_height_docked = 720\n"
            "me2_renut_ui_height_handheld = 720\nme2_renut_ui_height_docked = 1080\n"
            "me2_renut_ui_upscale = 0\nrenut_fsr_sharpness = 0.2\n"
+           // gpu-fsr-shadows: L+R+Minus opens DAO's options menu (dao_options_menu.cpp: shadows, render resolution,
+           // frame counter; touch or controller; Save writes them into dao.toml).
+           "input_app_menu_shortcut = true\n"
            // The user's goal is a locked 30 fps: every frame released 1/30 s apart (me2_fps_limit, aligned to the
            // display's refreshes by banjo_display_sync). The game's own pacing reads the presentation interval at ME2's
            // device offset, which DAO's device need not share: its menus ran at 60 fps (run 18).
            "me2_fps_limit = 30\n"
            // DAO's gameplay tonemaps stay final-pass starters when a menu or a save draws after the final pass (run 18).
            "dao_renut_ui_sticky_starters = \"AF92E47DE49CDD63,111D84A75A5C3A56\"\n"
+           // cpu-fight-diag (2026-12-28): when the stack sampler is on (switch_profile_stacks, dao.toml), the three
+           // busiest threads every 1 ms, and the game's file threads whatever their CPU: exact call trees
+           // (logs/rex/rex_stacks.log) and enough samples inside each long frame (dao_frame_diag.cpp). Off, nothing.
+           "switch_profile_stacks_top = 3\n"
+           "switch_profile_stacks_always = \"Eclipse::FileIO,Eclipse::Streaming\"\n"
+           // cpu-pgo (2026-12-28, run 22's fight at CPU 1224 MHz, 23.4 fps): the game thread Eclipse::Update was 98 %
+           // runnable but on a core only 91 %; the frame waits for it. It gets core 0 alone, the other guest threads
+           // cores 1-2 (Renut's render thread is on core 1). The SDK's xthread.cpp, switch_main_core_thread.
+           "switch_main_core_thread = \"Eclipse::Update\"\n"
            // DAO's data is 6.5 GB, over FAT32's 4 GB file limit, so the console's single-file pack builder always
            // gives up, after 90 s of listing the folder (run 1, 2026-12-28). A split pack built on the computer
            // (tools/build_asset_pack.py --split-mb) is still mounted when present: asset_pack stays on.
@@ -220,10 +234,17 @@ class DaoApp : public rex::ReXApp {
   }
 
 #if REX_PLATFORM_SWITCH
+  void OnConfigureFonts(ImFontAtlas* atlas) override { dao::options::AddFonts(atlas); }
+
   void OnCreateDialogs(rex::ui::ImGuiDrawer* drawer) override {
     if (banjo::renut_gpu::Active() && REXCVAR_GET(dao_startup_prewarm) && !REXCVAR_GET(dao_startup_prewarm_background))
       prewarm_dialog_ = std::make_unique<DaoShaderPrewarmDialog>(drawer);
+    // gpu-fsr-shadows: the options menu (L+R+Minus) and its frame counter.
+    dao::options::Install(drawer, config_path());
   }
+
+  // The options menu has the controller while it is open.
+  bool GameInputBlocked() const override { return dao::options::MenuOpen(); }
 
   // The guest starts once every shader is prepared; the preparation runs on its own thread (the UI thread keeps
   // drawing the screen), and its end does not depend on drawing.
@@ -343,6 +364,7 @@ class DaoApp : public rex::ReXApp {
     prewarm_stop_.store(true, std::memory_order_release);
     if (prewarm_worker_.joinable()) prewarm_worker_.join();
     prewarm_dialog_.reset();
+    dao::options::Uninstall();
 #endif
     sa2::capture::Stop();
     if (banjo::renut_gpu::Active()) renut::gpu::ShutdownRenderer();

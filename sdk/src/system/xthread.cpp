@@ -90,6 +90,17 @@ REXCVAR_DEFINE_STRING(switch_guest_thread_cores, "", "Kernel",
                       "Switch: core mask of chosen guest threads by entry point, \"ENTRY:MASK[:PREFERRED],...\" in hex "
                       "(e.g. \"830463B0:8\"); empty = the guest core layout for every guest thread")
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+// DAO-NX (2026-12-28, run 22's fight at CPU 1224 MHz): Dragon Age's game thread "Eclipse::Update" was runnable 98 % of
+// the time but on a core only 91 %: it shared all three cores with the render thread, the workers and Renut's render
+// thread (priority 0x2C, above the guest threads' 0x3B). Its entry point (8261C7F0) is the engine's thread start, which
+// the render thread and others share, so switch_guest_thread_cores cannot single it out; the name the game gives it
+// does. RexSetGuestThreadCoreLayoutCaller's layout (ME2's): that thread alone on core 0, every other guest thread on
+// the process's other cores, applied by each thread to itself at its next wait.
+REXCVAR_DEFINE_STRING(switch_main_core_thread, "", "Kernel",
+                      "Switch: the guest thread the game names this (e.g. \"Eclipse::Update\") runs alone on core 0 and "
+                      "every other guest thread on the process's other cores, from that thread's first wait after it "
+                      "is named; empty = off")
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 // me2-nx-deko (2026-11-06): the host stack of every guest thread. Console heap census of 2026-11-06 (switch_stack_census_s,
 // a whole session: Omega, the Normandy, MSV Strontium Mule with its loads and collections): 32 guest threads x 16 MB =
 // 512 MB of the 3,095 MB heap, the deepest any of them went 27 KB (UE3's game thread; XMA Decoder 20 KB, the render
@@ -106,6 +117,8 @@ REXCVAR_DEFINE_BOOL(ignore_thread_affinities, true, "Kernel",
                     "Ignores game-specified thread affinities");
 
 #if REX_PLATFORM_SWITCH
+// DAO-NX (2026-12-28, switch_main_core_thread): defined at the end of this file.
+extern "C" uint32_t RexSetGuestThreadCoreLayoutCaller(int main_core, uint32_t others_mask, int others_preferred);
 namespace {
 // sa2-nx (2026-10-20, RexSetGuestThreadCoreLayout): the guest threads' cores besides the main thread's (0: the
 // process's, as before), and the preferred one among them, for the threads created from then on.
@@ -123,6 +136,8 @@ thread_local uint8_t t_guest_kind = 0;
 // UE3's game thread is another guest thread.
 std::atomic<const void*> g_layout_main_marker{nullptr};
 thread_local char t_layout_marker = 0;
+// DAO-NX (2026-12-28, switch_main_core_thread): the XThread the game named so, until it takes core 0 at its next wait.
+std::atomic<const void*> g_main_core_pending{nullptr};
 // ME2 (2026-10-26): the thread runs on the audio cores (switch_audio_core_mask); the guest core layout leaves it there.
 thread_local bool t_audio_cores = false;
 // ME2 (2026-10-28): the thread runs on its switch_guest_thread_cores mask; the guest core layout leaves it there.
@@ -201,6 +216,19 @@ namespace rex::system {
 // (a guest thread's own svcSetThreadCoreMask: it never waits for another thread). Called at every guest wait.
 void ApplyGuestCoreLayoutAtWait() {
 #if REX_PLATFORM_SWITCH
+  // DAO-NX (2026-12-28, switch_main_core_thread): the named thread sets the layout itself, once (nothing else to do
+  // at a wait: one relaxed load).
+  if (const void* pending = g_main_core_pending.load(std::memory_order_relaxed);
+      pending && t_guest_kind != 0 && pending == XThread::GetCurrentThread()) {
+    g_main_core_pending.store(nullptr, std::memory_order_relaxed);
+    const uint32_t others = uint32_t(RexSwitchProcessCoreMask()) & ~1u;
+    if (others) {
+      const uint32_t moved = RexSetGuestThreadCoreLayoutCaller(0, others, (others & 4u) ? 2 : __builtin_ctz(others));
+      REXSYS_INFO("[cores] switch_main_core_thread: \"{}\" alone on core 0, the other guest threads on cores {:#x} "
+                  "({} guest threads)", REXCVAR_GET(switch_main_core_thread), others, moved);
+    }
+    return;  // RexSetGuestThreadCoreLayout applied this thread's own already
+  }
   const uint32_t gen = g_guest_layout_gen.load(std::memory_order_acquire);
   if (gen == 0 || gen == t_layout_applied) return;
   t_layout_applied = gen;
@@ -509,6 +537,15 @@ void XThread::set_last_error(uint32_t error_code) {
 void XThread::set_name(const std::string_view name) {
   std::lock_guard<std::mutex> lock(thread_lock_);
   thread_name_ = fmt::format("{} ({:08X})", name, handle());
+#if REX_PLATFORM_SWITCH
+  // DAO-NX (2026-12-28, switch_main_core_thread): the thread takes core 0 itself at its next wait (named by the game,
+  // possibly from another thread). Only guest threads: a host thread's name is never the game's.
+  if (guest_thread_) {
+    static const std::string main_core_name = REXCVAR_GET(switch_main_core_thread);
+    if (!main_core_name.empty() && name == main_core_name)
+      g_main_core_pending.store(this, std::memory_order_relaxed);
+  }
+#endif
 
   if (thread_) {
     // May be getting set before the thread is created.
