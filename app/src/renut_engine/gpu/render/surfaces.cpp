@@ -525,7 +525,9 @@ void LatchResolutionScaleLocked() {
   static const bool follow_mode = REXCVAR_GET(sa2_renut_dock_resolution);
   const bool docked = follow_mode && sa2::render::Docked();
   if (follow_mode) {
-    const int32_t height = sa2::render::RenderHeightOf(docked);
+    // DAO-NX (2026-12-29): dynamic resolution (dao_dynamic_resolution, the options menu) moves it between the menu's
+    // height and the mode's floor.
+    const int32_t height = banjo::renut_gpu::DaoDynamicHeight(docked, sa2::render::RenderHeightOf(docked));
     RenderScale mode;
     // The render resolutions only (codes 0-4 and 6: 720p, 480p, 1080p, 1440p, 2160p, 360p; me2-nx-deko 2026-11-02:
     // on deko3d code 4 is 540p instead of 2160p, render_scale.h).

@@ -105,6 +105,7 @@ add_library(mgr_renut_gpu OBJECT
     # DAO-NX (2026-12-29, gpu-occlusion): DAO's real occlusion queries (Issue / GetData hooks, host queries around the
     # draws); here for the renderer's include paths (plume).
     "${CMAKE_SOURCE_DIR}/dao_src/dao_occlusion.cpp"
+    "${CMAKE_SOURCE_DIR}/dao_src/dao_dynamic_resolution.cpp"  # DAO-NX: dynamic resolution (menu toggle)
     "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/banjo_renut_tuning.cpp"
     "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/banjo_renut_checks.cpp"
     "${CMAKE_SOURCE_DIR}/src/renut_engine/gpu/banjo_renut_record.cpp"

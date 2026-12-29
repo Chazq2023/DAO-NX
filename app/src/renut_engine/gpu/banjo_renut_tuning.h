@@ -88,6 +88,10 @@ inline bool DaoOcclusionAbOff() { return g_ab_off.load(std::memory_order_relaxed
 inline bool GameAnisotropyOn() { return g_ab_off.load(std::memory_order_relaxed) != 20; }
 // DAO-NX (2026-12-29): the GPU's time a frame over about the last half second, ms (0 before the first frame); any thread.
 float RecentGpuFrameMs();
+// DAO-NX (2026-12-29, dao_dynamic_resolution; app/dao_src/dao_dynamic_resolution.cpp): the scene's height for the
+// mode, from the menu's 'chosen', at each Swap's latch (render thread); and the height it chose last (0 = off).
+int32_t DaoDynamicHeight(bool docked, int32_t chosen);
+int32_t DaoDynamicHeightNow();
 // Swaps counted so far (StatsGameFrame); any thread.
 uint64_t GameFramesTotal();
 void LatchTuning();
