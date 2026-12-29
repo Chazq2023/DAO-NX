@@ -21,7 +21,6 @@
 #include <algorithm>
 #include <atomic>
 #include <bit>
-#include <chrono>
 #include <cstring>
 #include <mutex>
 #include <unordered_set>
@@ -29,7 +28,6 @@
 #include <rex/hook.h>
 
 #include "renut_engine/gpu/banjo_renut_select.h"
-#include "renut_engine/gpu/banjo_renut_tuning.h"
 #include <rex/types.h>
 
 #include "renut_engine/gpu/guest/command_buffers.h"
@@ -1711,66 +1709,6 @@ BANJO_RENUT_HOOK_RAW(sub_82D8F860) {
 }
 
 // ---------------------------------------------------------------------------
-// DAO-NX (2026-12-28, phase 6): occlusion queries
+// DAO-NX: occlusion queries (Issue sub_82D90AA0, GetData sub_82D90D28) are app/dao_src/dao_occlusion.cpp
+// (2026-12-29, gpu-occlusion: real answers from host queries, after Lazarus's me2_occlusion.cpp).
 // ---------------------------------------------------------------------------
-// HRESULT IDirect3DQuery9::GetData(D3DQuery*, void* pData, DWORD size, DWORD flags) [sub_82D90D28; ME2 sub_82A906E0].
-// An occlusion query (type word +4 = 9) is done once the GPU has written its ZPASS sample counts over the
-// 0xFFFFFEED D3D leaves in them. Renut's renderer never runs the guest's command buffers, so nothing writes them
-// and DAO polled forever: New Game froze at character creation (run 11: Eclipse::Update at 100 % in sub_8269E8B8's
-// GetData loop). As ME2's port did first (Lazarus me2_hooks.cpp, 2026-10-25), every occlusion query answers
-// "visible" (a large count) with S_OK, so the picture can lose culling but never an object. Other query types keep
-// DAO's own GetData.
-// DAO-NX (2026-12-29, gpu-scene-diag; before porting Lazarus's real queries, me2_occlusion.cpp): how many queries DAO
-// reads a frame ("[occlusion]" every 10 s), and with banjo_renut_ab_target 19 every other half-period answered hidden
-// (0 samples), as if each queried object were culled: the "[renut A/B]" line's draws and GPU time then say what real
-// culling could save at most. The picture loses those objects in that half: a test only.
-namespace {
-struct OcclusionCounts {
-  std::mutex mutex;
-  std::unordered_set<u32> queries;  // the window's distinct queries
-  uint64_t answers = 0, hidden = 0, frames_at_start = 0;
-  std::chrono::steady_clock::time_point start{};
-};
-OcclusionCounts g_occlusion_counts;
-
-void CountOcclusionAnswer(u32 query, bool hidden) {
-  OcclusionCounts &c = g_occlusion_counts;
-  const auto now = std::chrono::steady_clock::now();
-  std::lock_guard lock(c.mutex);
-  if (c.start == std::chrono::steady_clock::time_point{}) {
-    c.start = now;
-    c.frames_at_start = banjo::renut_gpu::GameFramesTotal();
-  }
-  ++c.answers;
-  c.hidden += hidden;
-  c.queries.insert(query);
-  if (now - c.start < std::chrono::seconds(10))
-    return;
-  const uint64_t frames = banjo::renut_gpu::GameFramesTotal() - c.frames_at_start;
-  RGPU_INFO("[occlusion] {:.1f} s: {} occlusion query answers ({:.1f} a frame over {} frames), {} distinct queries, "
-            "{} answered hidden (banjo_renut_ab_target 19)",
-            std::chrono::duration<double>(now - c.start).count(), c.answers,
-            frames ? double(c.answers) / double(frames) : 0.0, frames, c.queries.size(), c.hidden);
-  c.queries.clear();
-  c.answers = c.hidden = 0;
-  c.start = now;
-  c.frames_at_start = banjo::renut_gpu::GameFramesTotal();
-}
-}  // namespace
-
-BANJO_RENUT_HOOK_RAW(sub_82D90D28) {
-  const u32 query = ctx.r3.u32, out = ctx.r4.u32, size = ctx.r5.u32;
-  if (query && __builtin_bswap32(*reinterpret_cast<const uint32_t*>(base + query + 4)) == 9) {
-    constexpr uint32_t kVisible = 0x100000u;  // Lazarus me2_occlusion.cpp kVisible
-    const bool hidden = !banjo::renut_gpu::DaoOcclusionVisible();
-    if (out && size >= 4) *reinterpret_cast<uint32_t*>(base + out) = __builtin_bswap32(hidden ? 0u : kVisible);
-    static std::atomic<uint32_t> answered{0};
-    if (answered.fetch_add(1, std::memory_order_relaxed) == 0)
-      RGPU_INFO("[occlusion] DAO's occlusion queries are answered visible ({} samples) by the GetData hook",
-                kVisible);
-    CountOcclusionAnswer(query, hidden);
-    ctx.r3.u64 = 0;  // S_OK
-    return;
-  }
-  __imp__sub_82D90D28(ctx, base);
-}

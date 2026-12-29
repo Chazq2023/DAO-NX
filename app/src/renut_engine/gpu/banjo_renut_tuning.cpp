@@ -394,8 +394,8 @@ REXCVAR_DEFINE_INT32(banjo_renut_ab_target, 0, "Banjo",
                      "banjo_gpu_tess_grid; 10 none (was banjo_renut_check_worker, removed in package 28b); 11 banjo_gpu_depth_only; 12 banjo_gpu_output_trim; 13 "
                      "banjo_gpu_depth_words_view; 14 banjo_renut_record_worker; 15 banjo_deko3d_light_branch, 16 "
                      "banjo_deko3d_gpr32 and 17 banjo_deko3d_skin_once (2026-10-20: the key on; the off half's "
-                     "pipelines are built without its constant); 18 banjo_deko3d_eager_kicks; 19 DAO's occlusion "
-                     "queries answered visible (off: hidden, every queried object culled); 20 the game's anisotropic "
+                     "pipelines are built without its constant); 18 banjo_deko3d_eager_kicks; 19 DAO's real occlusion "
+                     "queries (off: every query answered visible); 20 the game's anisotropic "
                      "filtering (off: none). The part is "
                      "switched off and on every banjo_renut_ab_s seconds; the \"[renut A/B]\" line every 10 s gives "
                      "both halves' frame rate, render thread and GPU time and draws")
@@ -668,7 +668,7 @@ const char *AbName(int target) {
   case 16: return "banjo_deko3d_gpr32";
   case 17: return "banjo_deko3d_skin_once";
   case 18: return "banjo_deko3d_eager_kicks";
-  case 19: return "DAO occlusion queries answered visible (off: hidden)";
+  case 19: return "DAO's real occlusion queries (off: all answered visible)";
   case 20: return "the game's anisotropic filtering (off: none)";
   default: return "none";
   }

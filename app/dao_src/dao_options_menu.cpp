@@ -14,9 +14,9 @@
 // - The frame counter (dao_show_fps) is its own small window in the top-right corner, over the game.
 //
 // 2026-12-29 (gpu-scene-diag, the user: "we will start with your recommendation"): the frame counter also gives the
-// GPU's time a frame, and a "Performance test" row switches banjo_renut_ab_target between 0, 19 (DAO's occlusion
-// queries) and 20 (the game's anisotropic filtering). Save applies it for this session only: it is never written to
-// dao.toml.
+// GPU's time a frame, and a "Performance test" row switches banjo_renut_ab_target between 0 and 19 (gpu-occlusion: real
+// occlusion culling off and on every 4 s; run 27's build hid every queried object instead, and had a "Filtering" test,
+// 20, that showed no cost). Save applies it for this session only: it is never written to dao.toml.
 //
 // The SDK's menus are recorded on the UI thread by Renut's overlay pump (app_integration.cpp, every 16 ms while one
 // exists) and drawn over the finished frame at Present; everything here runs on the UI thread.
@@ -108,10 +108,9 @@ struct PerfTest {
   int32_t target;
   const char* name;
 };
-constexpr PerfTest kPerfTests[3] = {
+constexpr PerfTest kPerfTests[] = {
     {"Off##perf", 0, "off"},
-    {"Culling##perf", 19, "culling (DAO's occlusion queries)"},
-    {"Filtering##perf", 20, "filtering (anisotropic)"},
+    {"Culling##perf", 19, "culling (real occlusion culling off and on)"},
 };
 
 struct Choices {
@@ -357,7 +356,7 @@ class OptionsDialog final : public rex::ui::ImGuiDialog {
     Choice("Shown##fps", choices_.fps, button, [&] { choices_.fps = true; });
 
     Row("Performance test", label_width);
-    for (int i = 0; i < 3; ++i) {
+    for (size_t i = 0; i < std::size(kPerfTests); ++i) {
       if (i)
         ImGui::SameLine();
       Choice(kPerfTests[i].label, choices_.perf_test == kPerfTests[i].target, ImVec2(160.0f * unit, button.y),
@@ -371,8 +370,8 @@ class OptionsDialog final : public rex::ui::ImGuiDialog {
     ImGui::TextUnformatted(
         "Lower resolutions run faster (FSR upscales to the screen's 720p / 1080p); low shadows draw the shadow map at "
         "a quarter of its size. The highlighted row is the console's mode now. Save applies everything at once. The "
-        "performance test is for this session only: every 4 seconds Culling hides objects and Filtering turns "
-        "texture filtering down, and the log compares the two.");
+        "performance test is for this session only: Culling switches occlusion culling off and on every 4 seconds "
+        "and the log compares the two.");
     ImGui::PopTextWrapPos();
     ImGui::PopStyleColor();
     if (!error_.empty())
