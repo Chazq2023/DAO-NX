@@ -12,7 +12,7 @@ user selection and no save data) + the icon for every language.
 NCA/PFS0/RomFS/CNMT writing is from fungalspores/usm-winenx nsp/build_nsp.py. Sections are not encrypted,
 only NCA headers (header_key from the player's own prod.keys); the NSP needs sigpatches like any homebrew NSP.
 """
-import argparse, json, os, struct, subprocess, sys
+import argparse, json, os, re, shutil, struct, subprocess, sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
@@ -23,6 +23,20 @@ DKP = os.environ.get("DEVKITPRO", "/opt/devkitpro")
 
 
 def build_loader(tid, name):
+    # DAO-NX (2026-12-29): the loader is a clone of Forwarder-Mod in forwarder/loader (README, "The forwarder"); its own
+    # hbl.json is kept once as hbl.json.orig, the base every build starts from.
+    if not os.path.isfile(os.path.join(LOADER, "hbl.json")):
+        sys.exit(f"no loader in {LOADER}: clone Forwarder-Mod there first (README, \"The forwarder\")")
+    if not os.path.isfile(os.path.join(LOADER, "hbl.json.orig")):
+        shutil.copyfile(os.path.join(LOADER, "hbl.json"), os.path.join(LOADER, "hbl.json.orig"))
+    # Current libnx calls the attribute NX_NORETURN; Forwarder-Mod 9853bd9 still writes NORETURN and does not compile.
+    main_c = os.path.join(LOADER, "source", "main.c")
+    if os.path.isfile(main_c):
+        src = open(main_c, encoding="utf-8").read()
+        fixed = re.sub(r"(?<![A-Za-z0-9_])NORETURN\b", "NX_NORETURN", src)
+        if fixed != src:
+            open(main_c, "w", encoding="utf-8").write(fixed)
+            print("loader: NORETURN -> NX_NORETURN in source/main.c (current libnx)")
     j = json.load(open(os.path.join(LOADER, "hbl.json.orig")))
     j["name"] = name
     for k in ("title_id", "title_id_range_min", "title_id_range_max"):

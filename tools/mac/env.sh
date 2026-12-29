@@ -7,9 +7,23 @@
 #  - The SYSTEM libc++ (/usr/lib/libc++.1.dylib) is linked: LLVM 19's own libc++ crashes in its iostream initialiser
 #    on this machine, even for a one-line hello world, both statically and as a dylib.
 
-DAO_TOOLCHAIN=${DAO_TOOLCHAIN:-/Users/charlie/Documents/recomp/dao/toolchain}
+#
+# The toolchain folder (README, "Building"): DAO_TOOLCHAIN, by default a folder called toolchain next to the repository
+# (<parent>/DAO-NX and <parent>/toolchain), holding venv/ (cmake, ninja, xxhash) and LLVM-19.1.7-macOS-X64/.
+# The macOS SDK: DAO_MACOS_SDK, by default 15.2 when the Command Line Tools have it (the tested one), else the
+# current one (xcrun --show-sdk-path).
+_dao_root=$(cd "$(dirname "${BASH_SOURCE[0]:-$0}")/../.." && pwd)
+DAO_TOOLCHAIN=${DAO_TOOLCHAIN:-$(cd "$_dao_root/.." && pwd)/toolchain}
 export DAO_LLVM=${DAO_LLVM:-$DAO_TOOLCHAIN/LLVM-19.1.7-macOS-X64}
-export DAO_MACOS_SDK=${DAO_MACOS_SDK:-/Library/Developer/CommandLineTools/SDKs/MacOSX15.2.sdk}
+if [ -z "${DAO_MACOS_SDK:-}" ]; then
+  if [ -d /Library/Developer/CommandLineTools/SDKs/MacOSX15.2.sdk ]; then
+    DAO_MACOS_SDK=/Library/Developer/CommandLineTools/SDKs/MacOSX15.2.sdk
+  else
+    DAO_MACOS_SDK=$(xcrun --show-sdk-path 2>/dev/null || true)
+  fi
+fi
+export DAO_MACOS_SDK
+unset _dao_root
 export PATH="$DAO_TOOLCHAIN/venv/bin:$PATH"
 export DEVKITPRO=${DEVKITPRO:-/opt/devkitpro}
 

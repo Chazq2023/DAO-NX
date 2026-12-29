@@ -1,5 +1,19 @@
 # Third-party notices
 
+## DAO-NX
+
+DAO-NX (Dragon Age: Origins, Xbox 360 TU7 → Switch) is a port of [Lazarus](https://github.com/VibePorter/Lazarus) by
+VibePorter, retargeted to Dragon Age: Origins. New code written for DAO-NX is copyright (c) 2026 the DAO-NX
+contributors and is under the license of the folder it is in, as for Lazarus below (GPL-3.0 for `app/`, `tools/`,
+`config/`, `forwarder/` and `docs/`; BSD-3-Clause for `sdk/`; MIT for `shaders/`). Lazarus's own notices, and those of
+the projects it is built on, follow unchanged.
+
+Designs DAO-NX followed (no code copied): the dynamic resolution governor of
+[SvR2007-NX](https://github.com/seaman-271/SvR2007-NX) by seaman-271, and shader optimisations of SvR2007-NX and
+[Mgrr-nx](https://github.com/Spawnn-7/Mgrr-nx) by Spawnn-7. The forwarder released with DAO-NX is built from
+[Forwarder-Mod](https://github.com/Skywalker25/Forwarder-Mod) (nx-hbloader, ISC: `forwarder/LICENSE-Forwarder-Mod.md`);
+its icon (`forwarder/icon_dao.jpg`) is plain text made for DAO-NX, with no game artwork.
+
 ## Lazarus
 
 Lazarus (Mass Effect 2, Xbox 360 TU2 → Switch) is a port of [mgr-nx-deko](https://github.com/tuancapoo/mgr-nx-deko)

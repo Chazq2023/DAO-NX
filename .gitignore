@@ -98,3 +98,6 @@ __pycache__/
 
 # --- Written by tools/mac/build_switch.sh at every build ---
 /app/dao_src/dao_build_stamp.h
+
+# The forwarder's loader, a clone of Forwarder-Mod (README, "The forwarder")
+/forwarder/loader/
