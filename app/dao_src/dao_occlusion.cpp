@@ -28,6 +28,11 @@
 //     dao_occlusion_wait_us for the GPU; a query of the frame the game is building now cannot be on the GPU yet and is
 //     answered "visible" at once, as is everything that cannot be answered (no host draw, a broken issue).
 //   "Visible" can only cost a draw, never lose an object.
+//   Run 28 (2026-12-29): every reader waits (wait byte 1) and reads the previous frame's issue; 95-98 % were ready, but
+//   the late ones waited the whole dao_occlusion_wait_us each: up to 3.7 s of the game thread's time in 10 s (~14 ms a
+//   frame). Now a late read whose query the GPU last found visible is answered visible at once (Lazarus's
+//   me2_occlusion_nowait_visible: the likely answer, and visible can only cost a draw), and the waits of one game frame
+//   together stay under dao_occlusion_frame_wait_us; past it a late read is answered visible.
 //   banjo_renut_ab_target 19 (the options menu's "Culling" test): every other 4 s every query answered visible (the
 //   behaviour before), the "[renut A/B]" line compares the halves.
 #include <algorithm>
@@ -66,6 +71,11 @@ REXCVAR_DEFINE_BOOL(dao_occlusion_queries, true, "DAO/Renderer",
 REXCVAR_DEFINE_INT32(dao_occlusion_wait_us, 2000, "DAO/Renderer",
                      "How long a waiting reader waits for the GPU result of an earlier frame's occlusion query before "
                      "it answers visible (us)")
+    .range(0, 100000)
+    .lifecycle(rex::cvar::Lifecycle::kInitOnly);
+REXCVAR_DEFINE_INT32(dao_occlusion_frame_wait_us, 3000, "DAO/Renderer",
+                     "All waits for late occlusion results in one game frame together stay under this (us); past it a "
+                     "late read answers visible")
     .range(0, 100000)
     .lifecycle(rex::cvar::Lifecycle::kInitOnly);
 REXCVAR_DEFINE_BOOL(dao_occlusion_async, true, "DAO/Renderer",
@@ -113,6 +123,7 @@ struct QuerySlot {
   std::atomic<uint32_t> query{0};
   std::atomic<uint64_t> latest{0};
   std::atomic<int64_t> no_result_since_us{0};  // the first "no result yet" since its last answer (0 = none)
+  std::atomic<int8_t> last{-1};                // the GPU's last answer for it: 1 visible, 0 hidden, -1 none yet
 };
 constexpr uint32_t kQuerySlots = 1u << 14;
 constexpr uint32_t kQueryProbes = 64;
@@ -203,18 +214,25 @@ enum Outcome : int {
   kGpuHidden,     // the GPU's count, 0: the object is culled
   kNoResultYet,   // S_FALSE to a reader that does not wait
   kLateVisible,   // not on the GPU yet (a query of this frame) or waited out: visible
+  kLateWasVisible,  // late, and the GPU last found it visible: visible at once, no wait
+  kLateNoBudget,  // late, the frame's waits used up: visible at once
   kGaveUp,        // no result for dao_occlusion_async_ms: visible
   kNoDraws,       // the issue had no host draw: visible
   kUnanswerable,  // unknown query, broken issue, no pool: visible
   kAbOff,         // banjo_renut_ab_target 19's off half: visible
   kOutcomes
 };
-constexpr const char* kOutcomeNames[kOutcomes] = {"GPU visible", "GPU hidden", "no result yet", "late (visible)",
-                                                  "gave up (visible)", "no host draw", "unanswerable", "A/B off"};
+constexpr const char* kOutcomeNames[kOutcomes] = {
+    "GPU visible", "GPU hidden", "no result yet", "late (visible)", "late, was visible (no wait)",
+    "late, frame's waits used up (visible)", "gave up (visible)", "no host draw", "unanswerable", "A/B off"};
 std::atomic<uint64_t> st_reads[3][kOutcomes];
 std::atomic<uint64_t> st_begun{0}, st_host_draws{0}, st_ready_age[4], st_late_age[4], st_waits{0}, st_wait_us{0},
     st_recording{0};
 std::atomic<uint64_t> st_frames_seen{0};
+
+// The game frame whose waits g_budget_spent_us adds up (dao_occlusion_frame_wait_us).
+std::atomic<uint64_t> g_budget_frame{0};
+std::atomic<int64_t> g_budget_spent_us{0};
 
 thread_local int t_wait = -1;  // sub_8269E8B8's wait byte around its GetData (1 waits, 0 not), -1 elsewhere
 
@@ -223,9 +241,10 @@ bool Enabled() {
   if (e < 0) {
     e = REXCVAR_GET(dao_occlusion_queries) ? 1 : 0;
     g_enabled.store(e, std::memory_order_relaxed);
-    REXLOG_INFO("[occlusion] real occlusion queries {} (dao_occlusion_wait_us {}, dao_occlusion_async {}, "
-                "dao_occlusion_async_ms {})",
+    REXLOG_INFO("[occlusion] real occlusion queries {} (dao_occlusion_wait_us {}, dao_occlusion_frame_wait_us {}, "
+                "dao_occlusion_async {}, dao_occlusion_async_ms {})",
                 e ? "on" : "OFF: every query answered visible", REXCVAR_GET(dao_occlusion_wait_us),
+                REXCVAR_GET(dao_occlusion_frame_wait_us),
                 REXCVAR_GET(dao_occlusion_async), REXCVAR_GET(dao_occlusion_async_ms));
   }
   return e != 0;
@@ -329,6 +348,7 @@ Reply Answer(uint32_t query) {
   const uint32_t age_slot = uint32_t(std::min<uint64_t>(age, 3));
   std::chrono::steady_clock::time_point start{};
   bool waiting = false;
+  int64_t budget_us = 0;  // this read's wait: dao_occlusion_wait_us or what is left of the frame's
   uint64_t samples[64];
   for (;;) {
     const uint32_t state = r.state.load(std::memory_order_acquire);
@@ -360,13 +380,16 @@ Reply Answer(uint32_t query) {
       if (ready && r.seq.load(std::memory_order_acquire) == seq) {
         st_ready_age[age_slot].fetch_add(1, std::memory_order_relaxed);
         if (waiting) {
+          const uint64_t waited = uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
+                                               std::chrono::steady_clock::now() - start).count());
           st_waits.fetch_add(1, std::memory_order_relaxed);
-          st_wait_us.fetch_add(uint64_t(std::chrono::duration_cast<std::chrono::microseconds>(
-                                            std::chrono::steady_clock::now() - start).count()),
-                               std::memory_order_relaxed);
+          st_wait_us.fetch_add(waited, std::memory_order_relaxed);
+          g_budget_spent_us.fetch_add(int64_t(waited), std::memory_order_relaxed);
         }
         if (wait == 0)
           ClearNoResult(query);
+        if (QuerySlot* slot = FindQuerySlot(query, false))
+          slot->last.store(sum ? 1 : 0, std::memory_order_relaxed);
         CountRead(reader, sum ? kGpuVisible : kGpuHidden);
         return {GuestCount(sum), false};
       }
@@ -390,11 +413,31 @@ Reply Answer(uint32_t query) {
     }
     const auto now = std::chrono::steady_clock::now();
     if (!waiting) {
+      // Before the first wait: the GPU's last answer for this query visible: visible now (it most likely still is).
+      const QuerySlot* slot = FindQuerySlot(query, false);
+      if (slot && slot->last.load(std::memory_order_relaxed) == 1) {
+        st_late_age[age_slot].fetch_add(1, std::memory_order_relaxed);
+        CountRead(reader, kLateWasVisible);
+        return {};
+      }
+      // The frame's waits: what is left of dao_occlusion_frame_wait_us.
+      static const int64_t frame_budget = REXCVAR_GET(dao_occlusion_frame_wait_us);
+      if (g_budget_frame.load(std::memory_order_relaxed) != frame) {
+        g_budget_frame.store(frame, std::memory_order_relaxed);
+        g_budget_spent_us.store(0, std::memory_order_relaxed);
+      }
+      budget_us = std::min<int64_t>(wait_us, frame_budget - g_budget_spent_us.load(std::memory_order_relaxed));
+      if (budget_us <= 0) {
+        st_late_age[age_slot].fetch_add(1, std::memory_order_relaxed);
+        CountRead(reader, kLateNoBudget);
+        return {};
+      }
       waiting = true;
       start = now;
-    } else if (now - start > std::chrono::microseconds(wait_us)) {
+    } else if (now - start > std::chrono::microseconds(budget_us)) {
+      g_budget_spent_us.fetch_add(budget_us, std::memory_order_relaxed);
       st_waits.fetch_add(1, std::memory_order_relaxed);
-      st_wait_us.fetch_add(uint64_t(wait_us), std::memory_order_relaxed);
+      st_wait_us.fetch_add(uint64_t(budget_us), std::memory_order_relaxed);
       st_late_age[age_slot].fetch_add(1, std::memory_order_relaxed);
       CountRead(reader, kLateVisible);
       return {};
