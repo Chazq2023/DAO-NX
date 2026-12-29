@@ -58,12 +58,20 @@ Lazarus is GPL-3.0: the imported tree keeps its LICENSE, THIRD_PARTY_NOTICES and
 - **Target: Title Update 7.** Our disc (media `186A1115`) + TU7's `default.xexp` (delta patch 0.0.0.1 → 0.0.7.1,
   image grows to 20,971,520 bytes) + 28 data files under `packages/core/patch/`. The TU zip carries one package per
   media ID; ours is `TU_12K2260_0000004000000.00000000001O1`.
-- **No DLC for now.** End goal (user, 2026-12-28): the **Ultimate Edition's disc 2** (Awakening and the DLC) is part
-  of the final build, so all of it can be played. The discs are **this Origins disc (media `186A1115`) + Ultimate
-  Edition disc 2**: the program stays this disc's `default.xex` + TU7, so the codegen does not change. The Origins
-  disc comes first; disc 2's layout (installed content packages, or a program of its own for Awakening) is still to
-  be looked at. The SDK already mounts DLC packages
-  (Lazarus mounted ME2's 23), which is the likely route.
+- **Awakening and the DLC come from the Ultimate Edition's disc 2** (user, 2026-12-28: all of it playable as on the
+  console). The program stays this disc's `default.xex` + TU7, so the codegen does not change. Disc 2 (2026-12-29) is
+  the Expansion Installer: its `default.xex` is only the installer and its title update is #6 (older than our #7). What
+  it installs are eleven marketplace packages (STFS `PIRS`, content type `00000002`, title `454108C0`, one licence
+  `FFFFFFFFFFFFFFFF` bits 1) in `content/0000000000000000/FFED2000/FFFFFFFF/`: Awakening (`E92188F5…`, 2 GB),
+  Leliana's Song, The Golems of Amgarrak, Witch Hunt, The Darkspawn Chronicles, The Stone Prisoner, Warden's Keep,
+  Return to Ostagar, Blood Dragon Armor, Feastday Gifts and Feastday Pranks (4 GB in all). Each holds one add-in
+  folder (`DAO_PRC_EP_1`, `DAO_PRC_CP_3`, …) whose `manifest.xml` asks for `LicenseMask="0x00000001"`.
+  The game already enumerates type 2 at boot (XamContentCreateEnumerator) and opens each package with
+  XamContentCreateEx; the SDK answers from `/switch/dao-nx/dao/0000000000000000/454108C0/00000002/`. So:
+  `python3 tools/dao_dlc_store.py "<disc 2>.iso"` (or the folder extract_iso.py made of it) unpacks the packages on
+  the computer, writes their `.header` files (licence mask 1) and packs each into `<name>/<name>.nxpack` + `.nxidx`
+  under `out/dlc_sd/switch/dao-nx/dao/` (33 files); that folder's `0000000000000000` goes into the card's
+  `/switch/dao-nx/dao/`. DLC stays on the SD card under hbmenu and under the forwarder (only saves move).
 - **Build on this Mac** (Intel, macOS 15.1). Free space after clearing Docker images: ~35 GB.
 
 ## macOS toolchain
@@ -221,7 +229,8 @@ passing `-nostdinc++ -isystem <SDK>/usr/include/c++/v1` fixes it.
 
 1. Phase 6: convert `out/shaders/dump/` with XenosRecomp on the Mac (SPIR-V, GLSL, DKSH) into the renderer's shader
    table, plus the two splash shaders (from the run 6 capture). Goal: the main menu drawn.
-2. Later: Ultimate Edition disc 2 (Awakening + DLC).
+2. Ultimate Edition disc 2 (Awakening + DLC): store built with `tools/dao_dlc_store.py` (2026-12-29); first console
+   test pending.
 
 ## Open questions
 
