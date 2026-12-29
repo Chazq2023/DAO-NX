@@ -84,8 +84,8 @@ installer for homebrew NSPs (with sigpatches) for the forwarder.
 
 ### What the releases contain
 
-[Releases](../../releases) hold the **source code**, the **HOME-menu forwarder** (`DAO-NX [0144414F4E580000][v0].nsp`)
-and the **sys-clk clock profile** (`config.ini`). None of them contains anything from the game: the forwarder is only a
+[Releases](../../releases) hold the **source code**, the **HOME-menu forwarder** (`DAO-NX-forwarder.nsp`) and the
+**sys-clk clock profile** (`sys-clk-config.ini`). None of them contains anything from the game: the forwarder is only a
 small loader that starts `sdmc:/switch/dao-nx/dao.nro`. **There is no `dao.nro` and there are no shader files to
 download**: you build those from your own game as described below.
 
@@ -247,7 +247,7 @@ The first start takes longer: the port lists the game's 9,700 files once (`cache
 ### The forwarder
 
 A forwarder is a small HOME-menu title that starts `sdmc:/switch/dao-nx/dao.nro` with full memory and all four CPU
-cores. **Download** `DAO-NX [0144414F4E580000][v0].nsp` from the [releases](../../releases) and install it with your
+cores. **Download** `DAO-NX-forwarder.nsp` from the [releases](../../releases) and install it with your
 NSP installer (it needs sigpatches, like any homebrew NSP). It contains no game files and works with the `dao.nro` you
 built, as long as that sits at `sdmc:/switch/dao-nx/dao.nro`.
 
@@ -281,7 +281,7 @@ The port is tuned for these clocks (all from the console's own clock table, no o
 | **Docked** (720p → 1080p with FSR) | 1785 MHz | 768 MHz | 1600 MHz |
 
 With [sys-clk](https://github.com/retronx-team/sys-clk) (or a fork of it) installed, add the `[0144414F4E580000]`
-section of [`config/sys-clk/config.ini`](config/sys-clk/config.ini) (also in the release) to
+section of [`config/sys-clk/config.ini`](config/sys-clk/config.ini) (`sys-clk-config.ini` in the release) to
 `sdmc:/config/sys-clk/config.ini`, keeping the sections already there, or copy the file there if you have none. The
 clocks are then set whenever the game is started from the forwarder, follow docking, and go back to normal when it
 exits. Started from the homebrew menu, the game runs under another title's ID: set the clocks in sys-clk's overlay.
