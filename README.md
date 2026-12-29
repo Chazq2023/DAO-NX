@@ -102,20 +102,22 @@ some-folder/
 
 ### 0. The toolchain (once)
 
+In `some-folder/`:
+
 ```sh
 # Apple's command line tools, zstd and git
 xcode-select --install
 brew install zstd git
 
-# cmake, ninja and xxhash in a Python environment beside the repository
-mkdir -p ../toolchain
-python3 -m venv ../toolchain/venv
-../toolchain/venv/bin/pip install cmake ninja xxhash
+# cmake, ninja and xxhash in a Python environment next to where the repository will be
+mkdir -p toolchain
+python3 -m venv toolchain/venv
+toolchain/venv/bin/pip install cmake ninja xxhash
 ```
 
 - **LLVM 19.1.7:** download `LLVM-19.1.7-macOS-X64.tar.xz` from the
-  [LLVM 19.1.7 release](https://github.com/llvm/llvm-project/releases/tag/llvmorg-19.1.7) and unpack it so that
-  `../toolchain/LLVM-19.1.7-macOS-X64/bin/clang++` exists. Apple's own clang cannot build the SDK.
+  [LLVM 19.1.7 release](https://github.com/llvm/llvm-project/releases/tag/llvmorg-19.1.7) and unpack it into
+  `toolchain/`, so that `toolchain/LLVM-19.1.7-macOS-X64/bin/clang++` exists. Apple's own clang cannot build the SDK.
 - **devkitPro** (the Switch compiler): install the macOS pacman package from
   [devkitPro's installer releases](https://github.com/devkitPro/pacman/releases), then:
 
@@ -124,18 +126,45 @@ python3 -m venv ../toolchain/venv
   sudo dkp-pacman -S switch-dev switch-portlibs
   ```
 
-Check the setup: `. tools/mac/env.sh` prints nothing when every tool is in place, and names what is missing otherwise.
-
-### 1. The source and its libraries
+Then get the source, still in `some-folder/`, and check the setup (`env.sh` prints nothing when every tool is in place,
+and names what is missing otherwise):
 
 ```sh
 git clone https://github.com/Chazq2023/DAO-NX.git
 cd DAO-NX
+. tools/mac/env.sh
+```
+
+### The quick way: one command
+
+```sh
+bash tools/mac/build_all.sh --disc "/path/to/Dragon Age - Origins.iso" \
+                            --tu "/path/to/Title Update 7.zip" \
+                            --dlc "/path/to/Dragon Age - Origins - Ultimate Edition.iso"   # --dlc is optional
+```
+
+It does steps 1 to 6 below for you and leaves **`out/release_sd/`**, laid out like the SD card's root (`switch/dao-nx/`
+with `dao.nro`, the shader files, `game_root/` and, with `--dlc`, Awakening and the DLC). The first run takes about
+**2.5 hours**.
+
+- `--tu` takes the Title Update 7 package itself, or a `.zip` or folder holding the packages of several discs: the one
+  for your disc's media ID is picked. The script stops if your disc is not the tested one.
+- `--dlc` takes the Ultimate Edition's second disc, or a folder with the DLC packages you downloaded on your Xbox 360.
+- It can be stopped and run again: finished steps are skipped. After a `git pull`, run it again to update your build.
+  `--dry-run` shows what it would do; `--jobs 4` uses less RAM; `--help` lists everything.
+
+Then copy it onto the card: see [Installing on the Switch](#installing-on-the-switch).
+
+### Or step by step
+
+#### 1. The libraries
+
+```sh
 python3 tools/fetch_thirdparty.py        # the SDK's libraries (ReXGlue v0.10.0 and its submodules)
 python3 tools/fetch_app_thirdparty.py    # the renderer's libraries (Vulkan headers, DXC, zstd, ...)
 ```
 
-### 2. Your game
+#### 2. Your game
 
 Extract your disc into `assets/game_root` (this folder is ignored by git), then unpack Title Update 7 on top of it:
 
@@ -149,14 +178,14 @@ The last command should end with *"media ID 186A1115: the disc this port is test
 `assets/game_root` now holds the whole disc, `default.xexp` next to `default.xex`, and 25 update files in
 `packages/core/patch/`.
 
-### 3. The code generator, and the game's code as C++
+#### 3. The code generator, and the game's code as C++
 
 ```sh
 bash tools/mac/build_rexglue.sh          # builds the ReXGlue code generator
 bash tools/mac/codegen.sh                # ~25 minutes: default.xex + TU7 -> app/generated/
 ```
 
-### 4. The game's shaders
+#### 4. The game's shaders
 
 ```sh
 . tools/mac/env.sh                       # puts the toolchain's Python (with xxhash) first
@@ -168,7 +197,7 @@ bash tools/mac/build_shaders.sh          # ~15 minutes: convert, optimise and pr
 The output is in `app/out/renut_switch_release/`: the shader table compiled into the NRO, and in `sd/` the three files
 that go next to it (`deko3d_glsl.bin`, `deko3d_shaders.bin`, `deko3d_shaders.bin.idx`).
 
-### 5. The NRO
+#### 5. The NRO
 
 ```sh
 DEV=0 bash tools/mac/build_switch.sh     # the release build (link-time optimised)
@@ -178,7 +207,7 @@ The first build compiles about 500 files of generated code and takes **1.5–2 h
 take minutes. Each compiler job needs 1–2 GB of RAM: lower it with `JOBS=4` on a smaller machine. The result is the
 folder **`out/sd/switch/dao-nx/`**: `dao.nro` and the three shader files.
 
-### 6. Awakening and the DLC (optional)
+#### 6. Awakening and the DLC (optional)
 
 ```sh
 python3 tools/dao_dlc_store.py "/path/to/Dragon Age - Origins - Ultimate Edition.iso"
@@ -192,7 +221,7 @@ Leliana's Song, The Golems of Amgarrak, Witch Hunt, The Darkspawn Chronicles, Th
 Return to Ostagar, Blood Dragon Armor, Feastday Gifts, Feastday Pranks). The second disc's own program and title
 update are not needed.
 
-### 7. The boot splash's two shaders (optional)
+#### 7. The boot splash's two shaders (optional)
 
 The game compiles two small shaders for its boot splash while it runs, so they cannot be extracted from the disc: on
 the first start the splash stays black and the port saves the two shaders to `sdmc:/switch/dao-nx/shader_capture/`.
@@ -218,7 +247,19 @@ sdmc:/switch/dao-nx/
   └── dao.toml                    ← (optional) settings: the in-game options menu writes it
 ```
 
-With the SD card in your Mac (replace `<SD>` with its name in `/Volumes`):
+With the SD card in your Mac (replace `<SD>` with its name in `/Volumes`).
+
+**If you used the one-command build**, everything is in `out/release_sd/`:
+
+```sh
+rsync -rt --modify-window=2 --exclude '._*' out/release_sd/ "/Volumes/<SD>/"
+dot_clean -m "/Volumes/<SD>/switch/dao-nx"   # removes the ._ files macOS leaves on FAT cards
+```
+
+The first copy takes a while (6.5 GB, 10.5 GB with the DLC); after an update, the same command copies only the files
+that changed.
+
+**If you built step by step:**
 
 ```sh
 mkdir -p "/Volumes/<SD>/switch/dao-nx/dao"
